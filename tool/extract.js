@@ -90,7 +90,8 @@ function extract(item, out) {
       const t = X.parse(game(`${file}.uasset`).data), top = t.mips[0];
       const data = top.inl ? top.data : game(`${file}${top.flags & 0x800 ? ".uptnl" : ".ubulk"}`).data.subarray(top.off, top.off + top.size);
       fs.writeFileSync(path.join(out, `${name}.dxt`), data);
-      fs.writeFileSync(path.join(out, `${name}.json`), JSON.stringify({ format: t.str.replace(/\0/g, ""), x: t.sx, y: t.sy }));
+      const format = t.str.replace(/\0/g, ""), block = format === "PF_DXT1" ? 8 : 16, share = Math.sqrt((data.length / block) * 16 / (t.sx * t.sy));   // some are stored smaller than their label says
+      fs.writeFileSync(path.join(out, `${name}.json`), JSON.stringify({ format, x: t.sx * share, y: t.sy * share }));
     }
   }
   fs.writeFileSync(path.join(out, "model.json"), JSON.stringify({ item, name: broom.name, glow: broom.glow, slots, bones, pictures, points: n, faces: face.length }));

@@ -14,11 +14,13 @@ GUIDE = "GUIDE - not part of the broom"
 FACES = 36000
 ROOM = 12000                                                 # faces for new things, even on a broom that is heavy already
 BOX = ((-.70, -1.85, -.70), (.70, 1.25, .80))                # metres, Blender axes, from the middle of the broom
-# where the game puts the rider's joints, centimetres in the game's axes, and how thick the rider is between them
-POSE = dict(hips=(0, -16, 29), chest=(0, 14, 40), head=(0, 36, 51), lh=(0, 47.8, 15), rh=(0, 38.7, 16), le=(23, 24, 15), re=(-23, 22, 15), lf=(19, -36, -13), rf=(-16, -67, -4), lt=(16, -39, -19), rt=(-9, -81, -17), lk=(17, 14, 4), rk=(-17, 2, -6))
+# where the rider's joints are in the game's own flying clip, centimetres in the game's axes, seen from the rider's root bone, and how thick the rider is between
+# them. The game holds that bone to the broom's socket "playerAttachSocket", which its clips keep at SEAT.
+SEAT = np.array((0, -17.24, 17.43))
+POSE = {k: tuple(np.array(v) + SEAT) for k, v in dict(hips=(0, -16, 12), chest=(0, 14, 23), head=(0, 36, 34), lh=(0, 47.8, -2), rh=(0, 38.7, -1), le=(23, 24, -2), re=(-23, 22, -2), lf=(19, -36, -30), rf=(-16, -67, -21), lt=(16, -39, -36), rt=(-9, -81, -34), lk=(17, 14, -13), rk=(-17, 2, -23)).items()}
 BODY = [("hips", "chest", .135, .15), ("chest", "head", .06, .10)] + [(a.replace("*", s), b.replace("*", s), x, y) for s in "lr" for a, b, x, y in
         (("chest", "*e", .055, .042), ("*e", "*h", .042, .035), ("hips", "*k", .08, .06), ("*k", "*f", .055, .04), ("*f", "*t", .04, .035))]
-HANDS = ((0, .25, .165), (0, .55, .165), .075)               # the piece of the handle the rider holds
+HANDS = ((0, .05, .165), (0, .39, .165), .075)               # the piece of the handle the rider holds: 8 to 19 cm hovering, 15 to 31 cm flying
 unit = lambda v: v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 to_blender = lambda p: np.asarray(p, float) * (-.01, .01, .01)
 to_game = lambda p: np.asarray(p, float) * (-100, 100, 100)

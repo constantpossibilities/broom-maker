@@ -2,22 +2,47 @@
 
 Make your own broom for an [ArcaneMP](https://docs.arcane.mp/) server (Hogwarts Legacy multiplayer).
 
-1. **GET BROOM MODEL**: pick one of the game's 17 brooms and get it as a Blender file, with a rider to show the size.
+1. **Get broom model**: pick one of the game's 17 brooms and get it as a Blender file, with a rider to show the size.
 2. Open it in Blender and add whatever you like. Save.
-3. Drop the file on Broom Maker. Choose the name, colours, glow, trail and speed.
-4. Put the folder it makes into your server's `resources`.
+3. Drop the file on Broom Maker. Choose colours, glow, trail, how it comes out, speed and light.
+4. **Make my broom**: give it a name of up to 9 letters and say where it goes:
+   - **New broom**: comes on top of all the others. Nobody loses theirs, and a server can hold as many as you like.
+   - **Replace one**: takes the place of one of the game's brooms.
+5. Put it on your server with one click, or download the folder and drop it into the server's `resources`.
 
-The starting models are read from your own installed copy of the game. No game files are in this repository.
+In the game, type `/` and the broom's name to get on and off. Admins type `/name settings` for sliders: speed, boost, trail, pull-out and how the broom sits.
+
+## Starting it
+
+Double-click `Broom Maker.cmd`. It needs Windows, Hogwarts Legacy, Blender 4.5 and Node.js 22 or newer.
+
+The starting models are read from your own installed copy of the game. No game files are in this repository. One helper program is missing here too, because it holds a library that may not be passed on: `engine/README.md` says how to build it.
+
+## What it takes care of
+
+- Reads `.blend`, `.glb` and `.fbx`.
+- Checks the size against what the game runs best with. Too big: it says which part, which way and by how many centimetres, and can shrink it for you. Too many faces: it thins out what you added and says by how much.
+- 4 trails, 9 kinds of things that fly off, 13 bursts to pull the broom out of and 6 ways it can move while it comes.
+- Follows every link in the finished files before it calls a broom ready.
+- Asks before it takes another broom's place on your server, keeps a copy, and puts everything back when you take yours off again.
 
 ## Where it stands
 
-- [x] The game's brooms as Blender files
-- [x] Reading the edited file back in: `.blend`, `.glb`, `.fbx`, with size limits that say what is too big and by how much
-- [x] Writing it as a game broom, with a checker that follows every link in the finished files
-- [ ] Trail, colour and speed choices
-- [ ] The finished server folder
-- [ ] The page with the buttons
+Everything above works on the bench: the files, the page and the server scripts are tested without the game. Not flown in the game yet.
 
-Needs Windows, Hogwarts Legacy, Blender 4.5 and Node.js 22.
+New brooms ride on the game's House Broom, which players cannot buy, so the game's own broom menu calls all of them "House Broom", and their twigs do not sway.
+
+## Tests
+
+Each says at its top what it needs and what it proves.
+
+```
+node test/all.js                                   all 17 brooms, from the game to a Blender file and back into the game's files
+node test/trails.js                                the trails, played without the game
+node test/pulls.js                                 the bursts a broom comes out of
+node test/moves.js                                 the ways it moves while it comes out
+node test/resource.js out/broom-name <docs or ->   the server and client scripts, with pretend players
+node test/server.js <server> out/broom-name        putting it on a copy of a server and taking it off again
+```
 
 This is a fan project. It is not connected to Warner Bros. Games, Avalanche Software or ArcaneMP.

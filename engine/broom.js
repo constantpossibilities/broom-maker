@@ -4,6 +4,8 @@
 // and one small file that only this broom's blueprint uses (what the rider's cloak bumps into) is swapped for a copy that brings the new files along:
 //   blueprint (changed in place, same length) -> cloak file (copy) -> model -> material -> pictures
 // The model is written into a copy of the Moon Trimmer's file: one material, no cloth, the skeleton all brooms share.
+//
+// broom() puts a model in the place of one of the game's brooms. fresh() adds a broom next to all of them; how that works stands above it.
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -184,16 +186,29 @@ function material(tag, bright, swaps, files) {
   return c.swap;
 }
 
-// ---------------------------------------------------------------- all of it
-// folder: from take.py, base: folder from extract.js, place: item whose place it takes. Returns the files and swaps for one container.
-function broom({ folder, base, place, tag }) {
-  const S = CATALOG[place], mesh = JSON.parse(fs.readFileSync(path.join(folder, "mesh.json"))), { bright } = JSON.parse(fs.readFileSync(path.join(folder, "tex.json")));
+// ---------------------------------------------------------------- the model with its material and pictures
+// folder: from take.py, base: folder from extract.js
+function dressed({ folder, base, tag }) {
+  const mesh = JSON.parse(fs.readFileSync(path.join(folder, "mesh.json"))), { bright } = JSON.parse(fs.readFileSync(path.join(folder, "tex.json")));
   const { bones } = JSON.parse(fs.readFileSync(path.join(base, "model.json")));
   if (bones.map((b) => b.name).join() !== mesh.bones.join()) throw new Error("the model was made from another broom");
   const files = [];
   const look = material(tag, bright, pictures(folder, tag, files), files);
-  const to = own(MODEL, tag), m = model(folder, mesh, bones), c = U.copy(MODEL, to, { data: m.data, rename: renamed(MODEL, to), swaps: [look] });
+  const { to } = shaped(model(folder, mesh, bones), tag, files, [look]);
+  const from = { [to]: MODEL, [own(LOOK, tag)]: LOOK, ...Object.fromEntries(["D", "E", "MRO", "N"].map((k) => [own(PICTURE + k, tag, k.length + 1), PICTURE + k])) };
+  return { files, to, from };
+}
+
+function shaped(m, tag, files, swaps) {
+  const to = own(MODEL, tag), c = U.copy(MODEL, to, { data: m.data, rename: renamed(MODEL, to), swaps });
   files.push(c.file, { path: `${to}.ubulk`, id: Buffer.concat([N.file(to), game(`${MODEL}.ubulk`).id.subarray(8)]), data: m.near });
+  return { to, swap: c.swap };
+}
+
+// ---------------------------------------------------------------- in the place of one of the game's brooms
+// place: item whose place it takes. Returns the files and swaps for one container.
+function broom({ folder, base, place, tag }) {
+  const S = CATALOG[place], { files, to, from } = dressed({ folder, base, tag });
   const cloak = own(S.phys, tag), ph = U.copy(S.phys, cloak, { wait: [to], rename: renamed(S.phys, cloak) });
   files.push(ph.file);
   // the three blueprints that show the broom: ridden, in the hand, in the shop
@@ -206,8 +221,72 @@ function broom({ folder, base, place, tag }) {
     files.push({ path: p, id: g.id, data });
     changed.push(p);
   }
-  const from = { [to]: MODEL, [own(LOOK, tag)]: LOOK, [cloak]: S.phys, ...Object.fromEntries(["D", "E", "MRO", "N"].map((k) => [own(PICTURE + k, tag, k.length + 1), PICTURE + k])) };
-  return { files, swaps: [[S.phys, cloak]], changed, model: to, from };
+  return { files, swaps: [[S.phys, cloak]], changed, model: to, from: { ...from, [cloak]: S.phys } };
 }
 
-module.exports = { broom, tagOf, own, MODEL, LOOK, PICTURE };
+// ---------------------------------------------------------------- next to all of the game's brooms
+// The game only knows the brooms in its own lists, and a server cannot add to them. But one of them is on no list a player sees: the plain House Broom, which the
+// game reads from the disc only when somebody gets on it. It becomes the carrier: it flies, and nothing of it can be seen. The new broom's own model is then held
+// to the rider by the client script, where the carrier would be. So any number of new brooms fit on one server, and none of the seventeen is touched.
+// The carrier is the same in every broom this tool makes, down to the names of its files, so it does not matter whose copy the game reads.
+const HOUSE = "/Game/Pawn/Player/Broom/Blueprints/Brooms/House/";
+const HOUSE_ITEM = "/Game/Gameplay/ToolSet/Items/InventoryItems/Broom/BP_BroomHouseItem";
+const FRESH = "BroomHouse";
+// The game holds the rider's root to the broom's socket "playerAttachSocket", on the bone broomSocket, which its flying clips keep at (0, -17.24, 17.43) of the
+// broom. So this is how far ahead and how high the broom is, seen from the rider's root bone.
+const SEAT = { socket: "SKT_Reference", seat: [17.24, -17.43] };
+
+function nothing(bones) {                                    // a model with no surface: one triangle without size, inside the handle
+  const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "broom-carrier-")), one = { verts: 3, tris: 1, density: 1, lo: [-10, -60, 0], hi: [10, 60, 30] };
+  const at = bones.findIndex((b) => b.name === "broom"), point = Buffer.alloc(12), weights = Buffer.alloc(bones.length);
+  if (at < 0) throw new Error("the skeleton has no handle");
+  point.writeFloatLE(20, 4);
+  point.writeFloatLE(17, 8);
+  weights[at] = 255;
+  const three = (b) => Buffer.concat([b, b, b]), corners = Buffer.alloc(12);
+  [0, 1, 2].forEach((v) => corners.writeUInt32LE(v, v * 4));
+  const parts = { p: three(point), n: three(Buffer.from([0, 0, 127, 127])), t: three(Buffer.from([127, 0, 0, 127])), uv: Buffer.alloc(12), w: three(weights), i: corners };
+  try {
+    for (let i = 0; i < LEVELS; i++) for (const [k, d] of Object.entries(parts)) fs.writeFileSync(path.join(dir, `lod${i}.${k}`), d);
+    return model(dir, { bones: bones.map((b) => b.name), lods: Array(LEVELS).fill(one) }, bones);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+function noSparkle(b) {                                      // the Moon Trimmer has moths round its lantern
+  const h = P.parse(b), i = h.names.findIndex((n) => n.startsWith("AccentVFX_8_")), hits = [];
+  for (let o = h.data; o < b.length - 37; o++) if (b.readUInt32LE(o) === i && b.readUInt32LE(o + 4) === 0 && h.names[b.readUInt32LE(o + 8)] === "ObjectProperty" && b.readUInt32LE(o + 16) === 4) hits.push(o + 25);
+  if (i < 0 || hits.length !== 1 || b.readInt32LE(hits[0]) >= 0) throw new Error("the sparkle was not found");
+  b.writeInt32LE(0, hits[0]);
+}
+
+function carrier(shell) {
+  const tag = tagOf("Broom Maker carrier 1"), S = CATALOG.BroomMoonTrimmer, files = [], { bones } = JSON.parse(fs.readFileSync(path.join(shell, "model.json")));
+  const thing = shaped(nothing(bones), tag, files, []), from = { [thing.to]: MODEL }, swaps = [], links = new Map(), arrows = new Map();
+  for (const kind of ["BP_FlyingBroomCapsule_", "BP_FlyingBroomProp_"]) {
+    const src = S.cap.replace("BP_FlyingBroomCapsule_", kind), to = own(src, tag), data = Buffer.from(game(`${src}.uasset`).data);
+    if (kind.includes("Capsule")) noSparkle(data);
+    const c = U.copy(src, to, { data, swaps: [thing.swap], rename: (n) => (n === src ? to : n.replace(last(src), last(to))) });
+    files.push(c.file);
+    from[to] = src;
+    // whoever asks for the House Broom's gets ours
+    const house = `${HOUSE}${kind}House`, there = new Set(U.shown(c.file.data, to));
+    for (const name of U.shown(game(`${house}.uasset`).data, house)) {
+      const ours = name.replace(house, to).replace(last(house), last(to));
+      if (there.has(ours)) links.set(hex(N.link(name)), N.link(ours));
+    }
+    arrows.set(hex(N.file(house)), N.file(to));
+    swaps.push([house, to]);
+  }
+  const g = game(`${HOUSE_ITEM}.uasset`), data = U.rework(g.data, { links, files: arrows });
+  if (data.length !== g.data.length || data.equals(g.data)) throw new Error("the House Broom is not as it was");
+  files.push({ path: `${HOUSE_ITEM}.uasset`, id: g.id, data });
+  return { files, swaps, from };
+}
+
+// shell: the Moon Trimmer from extract.js, for the carrier's skeleton
+function fresh({ folder, base, shell, tag }) {
+  const own = dressed({ folder, base, tag }), c = carrier(shell);
+  return { files: [...own.files, ...c.files], swaps: c.swaps, changed: [`${HOUSE_ITEM}.uasset`], model: own.to, from: { ...own.from, ...c.from } };
+}
+
+module.exports = { broom, fresh, tagOf, own, MODEL, LOOK, PICTURE, FRESH, SEAT };

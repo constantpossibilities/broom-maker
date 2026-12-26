@@ -31,7 +31,7 @@ function addNames(b,add){const h=P.parse(b);add=add.filter(n=>!h.names.includes(
 function container(OUT,NAME,files,swap=[],quiet=false){files=[...files];const cid=sha(Buffer.from(NAME+" container"));cid[7]|=0x40;const CID=Buffer.from(cid.subarray(0,8));
  {const pk=files.filter(f=>f.id[11]===2);const o=new W(),se=new W(),im=new W();let imAt=pk.length*32;
   pk.forEach((f,i)=>{const e=f.entry??header.entry(f.id.subarray(0,8).toString("hex"));e.fixed=Buffer.from(e.fixed);e.fixed.writeBigUInt64LE(BigInt(f.data.length),0);se.raw(e.fixed).u32(e.imports.length/8).u32(e.imports.length?imAt-(i*32+24):0);im.raw(e.imports);imAt+=e.imports.length;});
-  const entries=Buffer.concat([se.b,im.b]);o.raw(CID).u32(pk.length).i32(0).i32(8).raw(header.algo).i32(pk.length);pk.forEach(f=>o.raw(f.id.subarray(0,8)));o.i32(entries.length).raw(entries).i32(0).i32(swap.length);for(const p of swap)p.forEach(x=>o.raw(N.file(x)));
+  const entries=Buffer.concat([se.b,im.b]);o.raw(CID).u32(pk.length).i32(0).i32(8).raw(header.algo).i32(pk.length);pk.forEach(f=>o.raw(f.id.subarray(0,8)));o.i32(entries.length).raw(entries).i32(0).i32(swap.length);for(const p of swap)p.forEach(x=>o.raw(Buffer.isBuffer(x)?x:N.file(x)));
   files.unshift({id:Buffer.concat([CID,Buffer.from([0,0,0,10])]),data:o.b});}
  const BLOCK=0x100000,cas=[],blocks=[],ol=[],metas=[];let fileAt=0,virt=0;
  for(const f of files){const v=Buffer.alloc(10);v.writeUIntBE(virt,0,5);v.writeUIntBE(f.data.length,5,5);ol.push(v);
@@ -45,6 +45,14 @@ function container(OUT,NAME,files,swap=[],quiet=false){files=[...files];const ci
  const idx=new W(),phi=Buffer.alloc(8),fdi=Buffer.alloc(4);const isz=4+10+4+8+(4+16+20)*2+4+4;idx.str("../../../").i32(0).i64(0x5354524d).i32(1).i64(isz).i64(8).raw(sha(phi)).i32(1).i64(isz+8).i64(4).raw(sha(fdi)).i32(0).i32(0);if(idx.n!==isz)throw new Error("pak index "+idx.n);
  const pak=new W();pak.raw(idx.b).raw(phi).raw(fdi).zero(16).u8(0).u32(0x5A6F12E1).u32(11).i64(0).i64(isz).raw(sha(idx.b)).zero(160);
  fs.mkdirSync(OUT,{recursive:true});for(const[x,b]of[["pak",pak.b],["utoc",toc],["ucas",Buffer.concat(cas)]]){fs.writeFileSync(path.join(OUT,NAME+"."+x),b);if(!quiet)console.log(NAME+"."+x,b.length);}}
+// What a finished container holds and which files it redirects. ids and sources as hex
+function places(file){const t=S.openToc(file);let i=0;while(t.b[t.ids+i*12+11]!==10)i++;const c=Buffer.from(S.read(t,i)),n=c.readInt32LE(28);let q=32+n*8;const len=c.readInt32LE(q),E=q+4,entries=new Map();
+ for(let k=0;k<n;k++){const o=E+k*32,m=c.readUInt32LE(o+24),off=c.readUInt32LE(o+28);entries.set(c.subarray(32+k*8,40+k*8).toString("hex"),{fixed:Buffer.from(c.subarray(o,o+24)),imports:Buffer.from(c.subarray(o+24+off,o+24+off+m*8))});}
+ q=E+len;if(c.readInt32LE(q)!==0)throw new Error("this container has languages in it");const s=c.readInt32LE(q+4),swaps=[];for(let k=0;k<s;k++)swaps.push([Buffer.from(c.subarray(q+8+k*16,q+16+k*16)),Buffer.from(c.subarray(q+16+k*16,q+24+k*16))]);if(q+8+s*16!==c.length)throw new Error("container header length");return{t,entries,swaps};}
+// Writes a container again without some of its files and redirects; everything else stays as it was.
+function trim(file,OUT,drop,dropSwaps){const{t,entries,swaps}=places(file),paths=new Map([...S.files(t)].map(([p,i])=>[i,p])),keep=[];
+ for(let i=0;i<t.n;i++){const c=S.chunk(t,i),id=Buffer.from(c.id),pkg=id.subarray(0,8).toString("hex");if(c.type===10||drop.has(pkg))continue;keep.push({id,path:paths.get(i),data:Buffer.from(S.read(t,i)),entry:c.type===2?entries.get(pkg):undefined});}
+ container(OUT,path.basename(file,".utoc"),keep,swaps.filter(([a])=>!dropSwaps.has(a.toString("hex"))),true);return{was:t.n-1,now:keep.length};}
 // Puts a changed list of names, links and arrows between files into a package. opt: rename(name), links: Map(old link hex -> new link), files: Map(old id hex -> new id), wait: ids to wait for as well
 function rework(b,opt){const h=P.parse(b),names=h.names.map(n=>opt.rename?.(n)??n);const parts=[];for(const n of names){const s=Buffer.from(n,"latin1"),l=Buffer.alloc(2);l.writeUInt16BE(s.length);parts.push(l,s);}if(names.some(n=>/[^\x20-\x7e]/.test(n)))throw new Error("name");
  const blob=Buffer.concat(parts),pad=Buffer.alloc((8-(h.nn+blob.length)%8)%8),hs=Buffer.concat([b.subarray(h.hn,h.hn+8),...names.map(N.name)]);if(h.hn+h.hs!==h.imp||hs.length!==h.hs)throw new Error("package layout");
@@ -62,4 +70,6 @@ function copy(src,to,{data,rename=(n)=>n,swaps=[],wait=[]}={}){if(to.length!==sr
  h.exports.forEach((x,k)=>{if(x.gi==="ffffffffffffffff")return;const old=N.link(full(h0,b0,src,k)),neu=N.link(full(h,b,to,k));if(!b.subarray(x.o+56,x.o+64).equals(old))throw new Error("link of "+x.name);neu.copy(b,x.o+56);own.set(old.toString("hex"),neu);});
  const e=header.entry(g.id.subarray(0,8).toString("hex")),im=[];for(let i=0;i<e.imports.length;i+=8){const id=e.imports.subarray(i,i+8);im.push(files.get(id.toString("hex"))??id);}
  const id=N.file(to);return{file:{path:to+".uasset",id:Buffer.concat([id,g.id.subarray(8)]),data:b,entry:{fixed:e.fixed,imports:Buffer.concat([...im,...wait.map(N.file)])}},swap:{from:src,to,links:own}};}
-module.exports={N,rework,copy,W,S,P,K,X,game,has,where,list,learn,addNames,hashes,container,sha,tocs,header};
+// everything in a file that other files may point at, by its whole path
+const shown=(b,home)=>{const h=P.parse(b);return h.exports.map((x,k)=>x.gi==="ffffffffffffffff"?null:full(h,b,home,k)).filter(Boolean);};
+module.exports={trim,places,shown,N,rework,copy,W,S,P,K,X,game,has,where,list,learn,addNames,hashes,container,sha,tocs,header};

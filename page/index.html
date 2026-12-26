@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Broom Maker</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "./lib/three.module.js", "three/addons/": "./lib/addons/" } }</script>
+</head>
+<body data-at="home">
+<canvas id="view" aria-label="The broom in flight. Drag to turn it."></canvas>
+<header>
+  <b class="mark">Broom Maker</b>
+  <div class="skies" role="radiogroup" aria-label="Sky"></div>
+</header>
+<main>
+  <h1 class="unseen" id="title"></h1>
+  <section class="home" aria-label="Brooms of the game">
+    <div class="lead">
+      <p class="facts" id="facts"></p>
+      <div class="row">
+        <button class="go big" id="get"><span>Get broom model</span></button>
+        <button class="step" id="before" aria-label="Broom before">&lsaquo;</button><button class="step" id="after" aria-label="Next broom">&rsaquo;</button>
+      </div>
+      <div class="got" id="got" role="status" hidden></div>
+    </div>
+    <div class="strip" id="strip" role="listbox" aria-label="Brooms of the game"></div>
+  </section>
+  <section class="work" id="work" role="status" hidden><h2 id="work-title"></h2><div class="bar" id="bar"></div><p id="step"></p></section>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="What to change" hidden></nav>
+  <button id="boost" class="boost"><span>Hold to boost</span></button>
+</main>
+<aside class="panel" id="panel"></aside>
+<div class="drop" id="drop" hidden><p>Drop it</p></div>
+<dialog id="ask"><h2 id="ask-title"></h2><p id="ask-text"></p><div class="row"><button class="go" id="ask-yes"><span></span></button><button class="soft" id="ask-other"><span></span></button><button class="soft" id="ask-no">No, leave it</button></div></dialog>
+<dialog id="name"><form id="name-form">
+  <h2><label for="name-text">Name broom</label></h2>
+  <div class="naming"><input type="text" class="name" id="name-text" autocomplete="off" spellcheck="false"><output id="name-count" for="name-text"></output></div>
+  <p class="small" id="name-say" role="status"></p>
+  <div class="kinds" role="radiogroup" aria-label="Where it goes">
+    <label><input type="radio" name="kind" value="new"><span><b>New broom</b><span class="quiet small">Comes on top of all the others</span></span></label>
+    <label><input type="radio" name="kind" value="replace"><span><b>Replace one</b><span class="quiet small">Its riders see yours instead</span></span></label>
+  </div>
+  <label class="field" id="name-which" hidden>Which broom<select id="name-place"></select></label>
+  <div class="row"><button class="go big" id="name-go"><span>Make it</span></button><button class="soft" type="button" id="name-no">Not yet</button></div>
+</form></dialog>
+<dialog id="places"><form method="dialog"><h2>Places</h2><div id="places-list"></div><p class="wrong" id="places-wrong" hidden></p><div class="row"><button class="go" id="places-save" value="save"><span>Save</span></button><button class="soft" value="no" formnovalidate>Cancel</button></div></form></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
