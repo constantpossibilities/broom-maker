@@ -41,6 +41,40 @@ def stop(text):
     sys.exit(5)
 
 
+def pictures(tree, seen):
+    for n in tree.nodes if tree else ():
+        if n.type in ("TEX_IMAGE", "TEX_ENVIRONMENT") and n.image:
+            seen.add(n.image)
+        elif n.type == "GROUP" and n.node_tree:
+            pictures(n.node_tree, seen)
+    return seen
+
+
+def find_pictures():
+    """Blender likes to save only the way to a picture, seen from the file. A file that was dropped on the page is a copy somewhere else, so look from where people work too"""
+    work = os.environ.get("BROOM_MAKER_GIVEN") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "brooms")
+    seen, lost = set(), []
+    for o in bpy.data.objects:
+        for s in o.material_slots:
+            if s.material:
+                pictures(s.material.node_tree, seen)
+    for im in sorted(seen, key=lambda i: i.name):
+        if im.source not in ("FILE", "TILED") or im.packed_file or not im.filepath:
+            continue
+        there = lambda p: os.path.isfile(p.replace("<UDIM>", "1001"))
+        if there(bpy.path.abspath(im.filepath)):
+            continue
+        near = os.path.normpath(bpy.path.abspath(im.filepath, start=work))
+        if there(near):
+            im.filepath = near
+            im.reload()
+        else:
+            lost.append(os.path.basename(im.filepath.replace("\\", "/")))
+    if lost:
+        names = ", ".join('"%s"' % n for n in sorted(set(lost)))
+        say("note", "%s %s not in your file, so what wears %s is pink. In Blender: File, External Data, Pack Resources. Then save and load it again." % (names, *(("is", "it") if len(set(lost)) == 1 else ("are", "them"))))
+
+
 def load(file):
     kind = os.path.splitext(file)[1].lower()
     if kind == ".blend":
@@ -698,6 +732,7 @@ def make(file, folder, out, shrink=False):
     base = C.base(folder)
     say("step", "Reading your model")
     load(file)
+    find_pictures()
     if bpy.context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
     obs = gather()

@@ -176,5 +176,6 @@ broom.select_set(True)
 bpy.context.view_layer.objects.active = broom
 os.makedirs(os.path.dirname(os.path.abspath(OUT)), exist_ok=True)
 bpy.context.preferences.filepaths.save_version = 0
+bpy.data.use_autopack = True                                 # pictures somebody adds are saved inside the file, so it can be moved or sent
 bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(OUT), compress=True)
 print("OUT saved %s: %d points, %d faces, %s" % (os.path.basename(OUT), count, len(F), ", ".join(m.name for m in mats)))
