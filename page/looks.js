@@ -10,17 +10,16 @@ export const show = { uReveal: { value: 99 }, uEdge: { value: new THREE.Color("#
 export function dress(material, part) {
   const u = {
     uColour: { value: new THREE.Color() }, uMix: { value: 0 }, uMean: { value: Math.max(part.colour.reduce((s, v, i) => s + v * LUM[i], 0), 1e-4) },
-    uGlow: { value: -1 }, uOwn: { value: part.glow }, uGlowColour: { value: new THREE.Color() }, uTinted: { value: 0 }, uFinish: { value: 0 }, uHot: { value: 0 },
+    uGlow: { value: -1 }, uOwn: { value: part.glow }, uGlowColour: { value: new THREE.Color() }, uTinted: { value: 0 }, uFinish: { value: 0 }, uHot: { value: 0 }, uLines: { value: part.lines ? 1 : 0 }, uWhere: { value: 0 },
   };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, u, show);
     shader.vertexShader = shader.vertexShader.replace("void main() {", "varying vec3 vBroom;\nvoid main() {").replace("#include <begin_vertex>", "#include <begin_vertex>\n vBroom = position;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("void main() {", "uniform vec3 uColour, uGlowColour, uEdge;\nuniform float uMix, uMean, uGlow, uOwn, uTinted, uFinish, uHot, uReveal, uScan, uTime;\nvarying vec3 vBroom;\nvoid main() {\n if (vBroom.z > uReveal) discard;")
+      .replace("void main() {", "uniform vec3 uColour, uGlowColour, uEdge;\nuniform float uMix, uMean, uGlow, uOwn, uTinted, uFinish, uHot, uLines, uWhere, uReveal, uScan, uTime;\nvarying vec3 vBroom;\nvoid main() {\n if (vBroom.z > uReveal) discard;")
       .replace("#include <map_fragment>", `#include <map_fragment>
         float bmLight = dot(diffuseColor.rgb, vec3(.2126, .7152, .0722)) / uMean;
         diffuseColor.rgb = clamp(mix(diffuseColor.rgb, uColour * min(bmLight, 3.), uMix), 0., 1.);
-        vec3 bmPaint = diffuseColor.rgb;
         diffuseColor.rgb *= 1. - uScan * .92;`)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
         if (uFinish == 1.) roughnessFactor = max(roughnessFactor, .85);
@@ -30,11 +29,15 @@ export function dress(material, part) {
         if (uFinish == 1.) metalnessFactor = 0.;
         if (uFinish == 3.) metalnessFactor = 1.;`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-        if (uGlow >= 0.) {
-          if (uOwn > .02) {
-            totalEmissiveRadiance *= uGlow / uOwn;
-            if (uTinted > 0.) totalEmissiveRadiance = uGlowColour * max(totalEmissiveRadiance.r, max(totalEmissiveRadiance.g, totalEmissiveRadiance.b));
-          } else totalEmissiveRadiance = (uTinted > 0. ? uGlowColour : bmPaint) * uGlow * (.35 + .65 * min(bmLight, 1.5));
+        if (uGlow >= 0. && uOwn > .02) {
+          totalEmissiveRadiance *= uGlow / uOwn;
+          if (uTinted > 0.) totalEmissiveRadiance = uGlowColour * max(totalEmissiveRadiance.r, max(totalEmissiveRadiance.g, totalEmissiveRadiance.b));
+        } else if (uGlow >= 0. || uLines > 0.) {              // no light of its own: its picture says where it could glow
+          float bmWhere = .5 * (.25 + .5 * min(bmLight, 1.5));
+          #ifdef USE_EMISSIVEMAP
+            if (uWhere > 0.) bmWhere = emissiveColor.r;
+          #endif
+          totalEmissiveRadiance = uGlowColour * max(uGlow, 0.) * bmWhere;
         }
         float bmRim = pow(1. - abs(dot(normal, normalize(vViewPosition))), 2.5);
         totalEmissiveRadiance += uEdge * uHot * (.16 + bmRim * 1.6);
@@ -50,7 +53,13 @@ export function dress(material, part) {
     if (c.colour) u.uColour.value.set(c.colour);
     u.uGlow.value = c.glow ?? -1;
     u.uTinted.value = c.glowColour ? 1 : 0;
-    if (c.glowColour) u.uGlowColour.value.set(c.glowColour);
+    const g = u.uGlowColour.value;
+    if (c.glowColour || c.colour) g.set(c.glowColour ?? c.colour); else g.setRGB(...part.colour);
+    if (part.glow <= .02) {                                    // only the colour of the light: how bright it is, the slider says. White looks three times as bright as orange, so pale colours get less
+      g.multiplyScalar(1 / Math.max(g.r, g.g, g.b, 1e-3));
+      g.multiplyScalar(Math.min(1, .45 / Math.max(g.r * LUM[0] + g.g * LUM[1] + g.b * LUM[2], 1e-3)));
+    }
+    u.uWhere.value = part.lines && (c.where ?? (part.game ? "lines" : "all")) === "lines" ? 1 : 0;
     u.uFinish.value = FINISH[c.finish] ?? 0;
   };
   return { put, hot: (v) => { u.uHot.value = v; }, get isHot() { return u.uHot.value; } };

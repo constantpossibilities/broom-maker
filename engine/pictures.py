@@ -10,9 +10,12 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import bc
+from lines import kept
 
 LUM = np.array([.2126, .7152, .0722], "f4")
 GAME_LIGHT = 2.0                                             # Blender's glow 1 is about 2 in the game's material
+PALE = .45
+ALL_OVER = .5                                                # a whole part that shines needs less than thin lines do
 
 
 def linear(hexed):
@@ -20,8 +23,16 @@ def linear(hexed):
     return bc.lin(c).astype("f4")
 
 
-def dress(z, parts, choices):
+def hue(c, part):
+    """the colour of the light. How bright it is, the slider says. White looks three times as bright as orange, so pale colours get less"""
+    g = linear(c.get("glowColour") or c["colour"]) if c.get("glowColour") or c.get("colour") else np.array(part["colour"], "f4")
+    g = g / max(float(g.max()), 1e-3)
+    return g * min(1, PALE / max(float(g @ LUM), 1e-3))
+
+
+def dress(z, parts, choices, folder):
     D, E, M, R, O, N = (z[k].astype("f4") for k in "DEMRON")
+    where, rich = kept(folder, z) if any(choices.get(str(p["id"]), {}).get("glow") and p["glow"] <= .02 for p in parts) else (None, [])
     for part in parts:
         c = choices.get(str(part["id"]))
         if not c:
@@ -41,8 +52,8 @@ def dress(z, parts, choices):
                 if c.get("glowColour"):
                     new = linear(c["glowColour"]) * new.max(1, keepdims=True)
             else:
-                g = linear(c["glowColour"]) if c.get("glowColour") else D[k]
-                new = g * glow * (.35 + .65 * np.minimum(light / mean, 1.5))[:, None]
+                fine = part["id"] in rich and c.get("where", "lines" if part.get("game") else "all") == "lines"
+                new = hue(c, part) * glow * (where[k] if fine else ALL_OVER * (.25 + .5 * np.minimum(light / mean, 1.5)))[:, None]
             E[k] = new
         finish = c.get("finish")
         if finish == "matte":
@@ -57,7 +68,7 @@ def dress(z, parts, choices):
 def write(folder, choices):
     z = np.load(os.path.join(folder, "paint.npz"))
     J = json.load(open(os.path.join(folder, "mesh.json")))
-    D, E, M, R, O, N = dress(z, J["parts"], choices)
+    D, E, M, R, O, N = dress(z, J["parts"], choices, folder)
     seen = (z["id"] != 255)[..., None].astype("f4")
     top = float(np.percentile(E.max(-1)[seen[..., 0] > 0], 99.9)) if seen.any() else 0.0
     top = max(top, .05)

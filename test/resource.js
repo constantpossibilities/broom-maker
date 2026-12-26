@@ -77,7 +77,8 @@ const T = (name, f) => { f(); count++; console.log(`ok   ${name}`); };
 const riding = (w) => { const p = w.join(1); p.type(`/${ID}`); w.tick(2000); return p; };
 
 try {
-  T("a player who joins gets the broom and hears how to use it", () => { const w = world(), p = w.join(1); assert(p.bag.has(BROOM.item)); assert.match(p.chat[0], new RegExp(`/${ID} `)); });
+  T("a player who joins gets the broom and hears how to use it", () => { const w = world(), p = w.join(1); assert.equal(p.bag.has(BROOM.item), BROOM.giveOnJoin); if (BROOM.giveOnJoin) assert.match(p.chat[0], new RegExp(`/${ID} `)); });
+  BROOM.giveOnJoin = true;                                     // the rest is about riding, so everybody has one
   T("the command gets them on, with speed, trail and light", () => { const w = world(), p = riding(w); assert(p.mounted); assert.equal(p.equipped, BROOM.item); assert.equal(p.speed, BROOM.speed); assert.equal(p.tier, 3); assert.equal(w.fx.size, BROOM.flight.length); assert([...w.fx.values()].every((e) => e.on === 1)); assert.equal(w.lights.size, BROOM.light ? 1 : 0); });
   T("the command again gets them off, and everything is cleaned up", () => { const w = world(), p = riding(w); p.type(`/${ID}`); w.tick(500); assert(!p.mounted); assert.equal(p.speed, null); assert.equal(p.tier, null); assert.equal(w.fx.size + w.lights.size, 0); });
   T("another broom of the game stays as it is", () => { const w = world(), p = w.join(1); p.equipped = "SomethingElse"; p.mounted = true; w.tick(1000); assert.equal(p.speed, null); assert.equal(w.fx.size, 0); });

@@ -810,17 +810,24 @@ def make(file, folder, out, shrink=False):
     lo, hi = np.min([l["lo"] for l in levels], 0), np.max([l["hi"] for l in levels], 0)
     json.dump(dict(item=base["item"], bones=names, lods=levels, pivots={}, parts=parts, found=float(found), size=[lo.tolist(), hi.tolist()]), open(os.path.join(out, "mesh.json"), "w"))
     clock("detail levels")
-    show(whole, out, mats)
+    show(whole, out, mats, parts)
     say("done", json.dumps(dict(points=levels[0]["verts"], faces=levels[0]["tris"], parts=parts, seconds=round(time.time() - started, 1))))
 
 
-def show(ob, out, mats):
+def show(ob, out, mats, parts):
     """broom.glb: what the page draws. The same points and pictures the game gets, one material for each part so the page can try colours"""
     z = np.load(os.path.join(out, "paint.npz"))
     from bc import fill, half
+    from lines import kept
     seen = (z["id"] != 255)[..., None].astype("f4")
     srgb = lambda l: np.where(l <= .0031308, l * 12.92, 1.055 * np.clip(l, 1e-9, None) ** (1 / 2.4) - .055)
     top = float(max(1.0, z["E"].max()))
+    where, rich = kept(out, z)
+    glow = z["E"].astype("f4") / top
+    for p in parts:                                          # a part with no light of its own carries the places where it could glow. The page knows it by "lines"
+        p["lines"] = p["glow"] <= .02 and p["id"] in rich
+        if p["glow"] <= .02:
+            glow[z["id"] == p["id"]] = where[z["id"] == p["id"]][:, None] if p["lines"] else 0
 
     def picture(name, a, colour):
         a = half(fill(a.astype("f4"), seen))
@@ -834,7 +841,7 @@ def show(ob, out, mats):
     f = lambda k: z[k].astype("f4")
     n = f("N")
     n[..., 1] = 1 - n[..., 1]
-    pics = dict(D=picture("colour", f("D"), True), ORM=picture("shine", np.stack([f("O"), f("R"), f("M")], -1), False), N=picture("bumps", n, False), E=picture("glow", f("E") / top, True))
+    pics = dict(D=picture("colour", f("D"), True), ORM=picture("shine", np.stack([f("O"), f("R"), f("M")], -1), False), N=picture("bumps", n, False), E=picture("glow", glow, True))
     index = {m.name: i for i, m in enumerate(mats)}
     for i, old in enumerate(ob.data.materials):
         m = bpy.data.materials.new("part %d" % index.get(old.name, 0))

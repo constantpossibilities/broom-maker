@@ -26,13 +26,14 @@ The starting models are read from your own installed copy of the game. No game f
 
 - Reads `.blend`, `.glb` and `.fbx`.
 - Checks the size against what the game runs best with. Too big: it says which part, which way and by how many centimetres, and can shrink it for you. Too many faces: it thins out what you added and says by how much.
+- Glow sits in the grooves, carvings and bark lines of a part, so the broom keeps its shape in daylight. A part can also shine all over: right for lamps and gems.
 - 4 trails, 9 kinds of things that fly off, 13 bursts to pull the broom out of and 6 ways it can move while it comes.
 - Follows every link in the finished files before it calls a broom ready.
 - Asks before it takes another broom's place on your server, keeps a copy, and puts everything back when you take yours off again.
 
 ## Where it stands
 
-Everything above works on the bench: the files, the page and the server scripts are tested without the game. Not flown in the game yet.
+The files, the page and the server scripts are tested without the game. One new broom was ridden in the game (2026-12-26): it shows up and the rider sits on it properly. The glow it had then looked like flat paint in daylight; the new one, in the grooves, has not been seen in the game yet.
 
 New brooms ride on the game's House Broom, which players cannot buy, so the game's own broom menu calls all of them "House Broom", and their twigs do not sway.
 

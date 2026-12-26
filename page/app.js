@@ -286,12 +286,13 @@ function colours() {
     const put = () => { view.colours(C.parts); swatch.style.background = C.parts[p.id]?.colour ?? own; state.textContent = Object.keys(C.parts[p.id] ?? {}).length ? "changed" : ""; };
     const fill = () => {
       const now = C.parts[p.id] ?? {};
-      body.replaceChildren(
+      body.replaceChildren(...[
         el("div", { class: "pair" }, colour("Colour", now.colour ?? own, (v) => { c().colour = v; put(); }), colour("Glow", now.glowColour ?? toHex(p.glow > .02 ? p.light : p.colour), (v) => { c().glowColour = v; if (c().glow === undefined) { c().glow = Math.max(p.glow, 2); fill(); } put(); })),
         slide("How much colour", now.strength ?? 1, 0, 1, .05, (v) => { c().strength = v; c().colour ??= own; put(); }, percent),
         slide("How much glow", now.glow ?? +p.glow.toFixed(1), 0, 10, .1, (v) => { c().glow = v; put(); }),
+        p.lines && chips(`where${p.id}`, [["lines", "Glow in the grooves"], ["all", "All over"]], now.where ?? (p.game ? "lines" : "all"), (v) => { c().where = v; put(); }),
         chips(`finish${p.id}`, [["", "As it is"], ["matte", "Matte"], ["shiny", "Shiny"], ["metal", "Metal"]], now.finish ?? "", (v) => { if (v) c().finish = v; else delete c().finish; put(); }),
-        el("div", { style: "margin-top:14px" }, link("Put back", () => { delete C.parts[p.id]; fill(); put(); keep(); })));
+        el("div", { style: "margin-top:14px" }, link("Put back", () => { delete C.parts[p.id]; fill(); put(); keep(); }))].filter(Boolean));
     };
     fill();
     put();

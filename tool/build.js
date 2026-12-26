@@ -138,7 +138,7 @@ function settle(choices) {                             // nothing from the page 
     trail: { ribbon: t.ribbon ?? "none", colour: colour(t.colour, "#66aaff"), fade: colour(t.fade, colour(t.colour, "#66aaff")), width: number(t.width, .4, 2, 1), glow: number(t.glow, .3, 2, 1), bits: t.bits ?? "none", bitsColour: colour(t.bitsColour, "#ffffff"), amount: number(t.amount, .25, 1.75, 1) },
     parts: Object.fromEntries(Object.entries(c.parts ?? {}).filter(([k]) => /^\d+$/.test(k)).map(([k, p]) => [k, {
       ...(colour(p.colour) && { colour: colour(p.colour), strength: number(p.strength, 0, 1, 1) }), ...(p.glow !== undefined && p.glow !== null && { glow: number(p.glow, 0, 12, 0) }),
-      ...(colour(p.glowColour) && { glowColour: colour(p.glowColour) }), ...(["matte", "shiny", "metal"].includes(p.finish) && { finish: p.finish }),
+      ...(colour(p.glowColour) && { glowColour: colour(p.glowColour) }), ...(["matte", "shiny", "metal"].includes(p.finish) && { finish: p.finish }), ...(["lines", "all"].includes(p.where) && { where: p.where }),
     }])),
   };
 }
