@@ -1,0 +1,23 @@
+# your own places on this computer
+settings.json
+
+# everything read from the game or made from it stays off the internet
+work/
+out/
+brooms/
+*.blend
+*.blend1
+*.uasset
+*.ubulk
+*.uptnl
+*.utoc
+*.ucas
+*.pak
+*.dxt
+
+# holds Epic's Oodle library, which may not be passed on: see engine/README.md
+engine/oo.exe
+
+__pycache__/
+node_modules/
+*.log
