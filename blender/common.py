@@ -4,10 +4,21 @@ Blender axes used everywhere: x right, y towards the nose, z up, metres. The gam
 """
 import json
 import os
+import bpy
 import numpy as np
 
 ITEM = "broom_maker"                                         # the mark that says which broom a file came from
 GUIDE = "GUIDE - not part of the broom"
+# What the game runs best with. Its own 17 brooms have 10 000 to 34 000 faces and reach 42 cm wide, 157 back, 108 forward, 46 up, 67 down;
+# custom brooms flown without trouble reached 139 wide, 183 back, 123 forward and 76 up (measured 2026-12-26).
+FACES = 36000
+ROOM = 12000                                                 # faces for new things, even on a broom that is heavy already
+BOX = ((-.70, -1.85, -.70), (.70, 1.25, .80))                # metres, Blender axes, from the middle of the broom
+# where the game puts the rider's joints, centimetres in the game's axes, and how thick the rider is between them
+POSE = dict(hips=(0, -16, 29), chest=(0, 14, 40), head=(0, 36, 51), lh=(0, 47.8, 15), rh=(0, 38.7, 16), le=(23, 24, 15), re=(-23, 22, 15), lf=(19, -36, -13), rf=(-16, -67, -4), lt=(16, -39, -19), rt=(-9, -81, -17), lk=(17, 14, 4), rk=(-17, 2, -6))
+BODY = [("hips", "chest", .135, .15), ("chest", "head", .06, .10)] + [(a.replace("*", s), b.replace("*", s), x, y) for s in "lr" for a, b, x, y in
+        (("chest", "*e", .055, .042), ("*e", "*h", .042, .035), ("hips", "*k", .08, .06), ("*k", "*f", .055, .04), ("*f", "*t", .04, .035))]
+HANDS = ((0, .25, .165), (0, .55, .165), .075)               # the piece of the handle the rider holds
 unit = lambda v: v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 to_blender = lambda p: np.asarray(p, float) * (-.01, .01, .01)
 to_game = lambda p: np.asarray(p, float) * (-100, 100, 100)
@@ -72,3 +83,82 @@ def picture(folder, name):
         raise ValueError("picture format " + J["format"])
     c = px.shape[2]
     return px.reshape(h // 4, w // 4, 4, 4, c).transpose(0, 2, 1, 3, 4).reshape(h, w, c)
+
+
+# ---------------------------------------------------------------- the same pictures as Blender materials
+images = {}
+
+
+def image(folder, name):
+    if name not in images:
+        a = picture(folder, name)
+        if a.shape[2] == 2:                                  # a normal map: the game keeps two of three, and its green points down
+            xy = a * 2 - 1
+            z = np.sqrt(np.clip(1 - (xy ** 2).sum(2), 0, 1))
+            a = np.stack([a[..., 0], 1 - a[..., 1], z * .5 + .5], 2)
+        h, w = a.shape[:2]
+        im = bpy.data.images.new(name, w, h)
+        im.colorspace_settings.name = "sRGB" if name[-2:] in ("_D", "_E") else "Non-Color"
+        px = np.ones((h, w, 4), "f4")
+        px[..., :3] = a[::-1]
+        im.pixels.foreach_set(px.ravel())
+        im.pack()
+        images[name] = im
+    return images[name]
+
+
+def material(folder, J, name, pics):
+    """One of the game's own looks as a Blender material."""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes["Principled BSDF"]
+    b.location, nt.nodes["Material Output"].location = (300, 200), (620, 200)
+
+    def tex(kind, y):
+        t = nt.nodes.new("ShaderNodeTexImage")
+        t.image, t.location, t.label = image(folder, pics[kind]), (-500, y), {"D": "Colour", "MRO": "Metal, roughness, shade", "N": "Bumps", "E": "Glow"}[kind]
+        return t
+    nt.links.new(tex("D", 500).outputs[0], b.inputs["Base Color"])
+    if "MRO" in pics:
+        s = nt.nodes.new("ShaderNodeSeparateColor")
+        s.location, s.name = (-100, 150), "Broom shade"      # take.py looks for this name
+        nt.links.new(tex("MRO", 200).outputs[0], s.inputs[0])
+        nt.links.new(s.outputs[0], b.inputs["Metallic"])
+        nt.links.new(s.outputs[1], b.inputs["Roughness"])
+    if "N" in pics:
+        n = nt.nodes.new("ShaderNodeNormalMap")
+        n.location = (-100, -100)
+        nt.links.new(tex("N", -100).outputs[0], n.inputs["Color"])
+        nt.links.new(n.outputs[0], b.inputs["Normal"])
+    if "E" in pics:
+        nt.links.new(tex("E", -400).outputs[0], b.inputs["Emission Color"])
+    b.inputs["Emission Strength"].default_value = J["glow"] if "E" in pics else 0
+    return m
+
+
+# ---------------------------------------------------------------- points
+def weld(p, n):
+    """One point for all that share a place and face about the same way (the two sides of a thin leaf stay apart). Returns the group of every point and their number."""
+    q = np.round(p * 1e5).astype(np.int64)
+    order = np.lexsort(q.T)
+    q = q[order]
+    new = np.r_[True, (q[1:] != q[:-1]).any(1)]
+    starts = np.where(new)[0]
+    ends = np.r_[starts[1:], len(p)]
+    group = np.empty(len(p), int)
+    alone = ends - starts == 1
+    group[order[starts[alone]]] = np.arange(alone.sum())
+    count = int(alone.sum())
+    for a, b in zip(starts[~alone], ends[~alone]):
+        heads = []
+        for i in order[a:b]:
+            for k, h in heads:
+                if n[i] @ h > -.2:
+                    group[i] = k
+                    break
+            else:
+                heads.append((count, n[i]))
+                group[i] = count
+                count += 1
+    return group, count

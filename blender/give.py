@@ -24,84 +24,12 @@ guide = bpy.data.collections.new(C.GUIDE)
 scene.collection.children.link(mine)
 scene.collection.children.link(guide)
 
-# ---------------------------------------------------------------- the materials
-images = {}
-
-
-def image(name):
-    if name not in images:
-        a = C.picture(SRC, name)
-        if a.shape[2] == 2:                                  # a normal map: the game keeps two of three, and its green points down
-            xy = a * 2 - 1
-            z = np.sqrt(np.clip(1 - (xy ** 2).sum(2), 0, 1))
-            a = np.stack([a[..., 0], 1 - a[..., 1], z * .5 + .5], 2)
-        h, w = a.shape[:2]
-        im = bpy.data.images.new(name, w, h)
-        im.colorspace_settings.name = "sRGB" if name[-2:] in ("_D", "_E") else "Non-Color"
-        px = np.ones((h, w, 4), "f4")
-        px[..., :3] = a[::-1]
-        im.pixels.foreach_set(px.ravel())
-        im.pack()
-        images[name] = im
-    return images[name]
-
-
-def material(name, pics):
-    m = bpy.data.materials.new(name)
-    m.use_nodes = True
-    nt = m.node_tree
-    b = nt.nodes["Principled BSDF"]
-    b.location, nt.nodes["Material Output"].location = (300, 200), (620, 200)
-
-    def tex(kind, y):
-        t = nt.nodes.new("ShaderNodeTexImage")
-        t.image, t.location, t.label = image(pics[kind]), (-500, y), {"D": "Colour", "MRO": "Metal, roughness, shade", "N": "Bumps", "E": "Glow"}[kind]
-        return t
-    nt.links.new(tex("D", 500).outputs[0], b.inputs["Base Color"])
-    if "MRO" in pics:
-        s = nt.nodes.new("ShaderNodeSeparateColor")
-        s.location, s.name = (-100, 150), "Broom shade"      # take.py looks for this name
-        nt.links.new(tex("MRO", 200).outputs[0], s.inputs[0])
-        nt.links.new(s.outputs[0], b.inputs["Metallic"])
-        nt.links.new(s.outputs[1], b.inputs["Roughness"])
-    if "N" in pics:
-        n = nt.nodes.new("ShaderNodeNormalMap")
-        n.location = (-100, -100)
-        nt.links.new(tex("N", -100).outputs[0], n.inputs["Color"])
-        nt.links.new(n.outputs[0], b.inputs["Normal"])
-    if "E" in pics:
-        nt.links.new(tex("E", -400).outputs[0], b.inputs["Emission Color"])
-    b.inputs["Emission Strength"].default_value = J["glow"] if "E" in pics else 0
-    return m
-
-
 # ---------------------------------------------------------------- the broom, in one piece again: the game cuts it up along every seam
-def weld(p, n):
-    """One point for all that share a place and face about the same way (the two sides of a thin leaf stay apart)."""
-    order = np.lexsort(np.round(p * 1e5).astype(np.int64).T)
-    q = np.round(p[order] * 1e5).astype(np.int64)
-    new = np.r_[True, (q[1:] != q[:-1]).any(1)]
-    group = np.empty(len(p), int)
-    count, starts = 0, np.r_[np.where(new)[0], len(p)]
-    for a, b in zip(starts, starts[1:]):
-        ids, heads = order[a:b], []
-        for i in ids:
-            for k, h in heads:
-                if n[i] @ h > -.2:
-                    group[i] = k
-                    break
-            else:
-                heads.append((count, n[i]))
-                group[i] = count
-                count += 1
-    return group, count
-
-
 used = np.unique(J["i"])
 back = np.full(len(J["p"]), -1)
 back[used] = np.arange(len(used))
 P, N, UV, W, I = J["p"][used], J["n"][used], J["uv"][used], J["w"][used], back[J["i"]]
-group, count = weld(P, N)
+group, count = C.weld(P, N)
 first = np.zeros(count, int)
 first[group] = np.arange(len(group))
 F = group[I]
@@ -134,7 +62,7 @@ for s in np.unique(slot):
         if key not in kinds:
             title = "Broom tail" if t else "Broom handle"
             kinds[key] = len(mats)
-            mats.append(material(title + (" %d" % (1 + sum(m.name.startswith(title) for m in mats)) if any(m.name == title for m in mats) else ""), pics))
+            mats.append(C.material(SRC, J, title + (" %d" % (1 + sum(m.name.startswith(title) for m in mats)) if any(m.name == title for m in mats) else ""), pics))
         which[k] = kinds[key]
 for m in mats:
     me.materials.append(m)
@@ -162,8 +90,7 @@ def plain(name, colour, alpha):
 
 
 grey, green = plain("Guide rider", (.35, .42, .55), .28), plain("Guide hands", (.15, .8, .35), .3)
-POSE = dict(hips=(0, -16, 29), chest=(0, 14, 40), head=(0, 36, 51), lh=(0, 47.8, 15), rh=(0, 38.7, 16), le=(23, 24, 15), re=(-23, 22, 15), lf=(19, -36, -13), rf=(-16, -67, -4), lt=(16, -39, -19), rt=(-9, -81, -17), lk=(17, 14, 4), rk=(-17, 2, -6))
-at = {k: Vector(C.to_blender(v)) for k, v in POSE.items()}
+at = {k: Vector(C.to_blender(v)) for k, v in C.POSE.items()}
 
 
 def keep(o, name, mat):
@@ -191,14 +118,8 @@ def limb(a, b, r1, r2):
         pieces.append(bpy.context.object)
 
 
-limb("hips", "chest", .135, .15)
-limb("chest", "head", .06, .10)
-for s in "lr":
-    limb("chest", s + "e", .055, .042)
-    limb(s + "e", s + "h", .042, .035)
-    limb("hips", s + "k", .08, .06)
-    limb(s + "k", s + "f", .055, .04)
-    limb(s + "f", s + "t", .04, .035)
+for one in C.BODY:
+    limb(*one)
 bpy.ops.object.select_all(action="DESELECT")
 for o in pieces:
     o.select_set(True)
@@ -206,9 +127,17 @@ bpy.context.view_layer.objects.active = pieces[0]
 bpy.ops.object.join()
 rider = keep(bpy.context.object, "Rider", grey)
 rider.data.shade_smooth()
-bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=.075, depth=.30, location=(0, .40, .165), rotation=(math.pi / 2, 0, 0))
+a, b, r = Vector(C.HANDS[0]), Vector(C.HANDS[1]), C.HANDS[2]
+bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=r, depth=(b - a).length, location=(a + b) / 2, rotation=(math.pi / 2, 0, 0))
 keep(bpy.context.object, "Hands go here", green)
-for text, y in (("FRONT", 1.35), ("BACK", -1.75)):
+lo, hi = Vector(C.BOX[0]), Vector(C.BOX[1])
+lines = bpy.data.meshes.new("Stay inside this box")
+lines.from_pydata([[(hi if k >> i & 1 else lo)[i] for i in range(3)] for k in range(8)], [(k, k | 1 << i) for k in range(8) for i in range(3) if not k >> i & 1], [])
+box = bpy.data.objects.new("Stay inside this box", lines)
+scene.collection.objects.link(box)
+keep(box, "Stay inside this box", None)
+box.display_type = "WIRE"
+for text, y in (("FRONT", 1.35), ("BACK", -2.05)):
     curve = bpy.data.curves.new(text, "FONT")
     curve.body, curve.size, curve.align_x = text, .16, "CENTER"
     t = bpy.data.objects.new(text, curve)
@@ -220,10 +149,11 @@ note = bpy.data.texts.new("READ ME")
 note.write("""BROOM MAKER
 
 1. Add anything you like. Every object in this file becomes part of the broom.
-2. The see-through rider, the green handle and the words FRONT and BACK are only a guide. They never go into the game.
+2. The see-through rider, the green handle, the wire box and the words FRONT and BACK are only a guide. They never go into the game.
 3. Keep the green part free, or the hands go through your things.
 4. Do not move, turn or resize the broom itself: the rider's hands would miss it. Changing its shape or paint is fine.
-5. Save (Ctrl S), then drop this file on Broom Maker.
+5. Stay inside the wire box: 140 cm wide, 185 cm back, 125 cm forward. If something sticks out, Broom Maker says by how much.
+6. Save (Ctrl S), then drop this file on Broom Maker.
    A .glb or .fbx works too, but plain saving keeps the most.
 
 Things behind the rider move along with the tail. Small things stay stiff.
@@ -239,7 +169,7 @@ for screen in bpy.data.screens:
                 if space.type == "VIEW_3D":
                     space.shading.type, space.clip_start, space.lens = "MATERIAL", .01, 50
                     r = space.region_3d
-                    r.view_perspective, r.view_location, r.view_distance = "PERSP", (0, -.15, .15), 3.4
+                    r.view_perspective, r.view_location, r.view_distance = "PERSP", (0, -.15, .10), 4.4
                     r.view_rotation = view.to_track_quat("Z", "Y")
 bpy.ops.object.select_all(action="DESELECT")
 broom.select_set(True)

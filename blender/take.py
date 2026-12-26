@@ -1,7 +1,7 @@
 """Reads the file people made and turns it into the points and pictures of a game broom.
 
 blender -b --factory-startup -P take.py -- look <file>                        which broom was it, and what is in it?
-blender -b --factory-startup -P take.py -- make <file> <base folder> <out>    the work itself
+blender -b --factory-startup -P take.py -- make <file> <base folder> <out> [fit]    the work itself; fit: shrink what is too big
 Lines that start with OUT go to the person using the tool."""
 import json
 import math
@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import time
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
@@ -21,11 +22,14 @@ from common import unit
 ARGS = sys.argv[sys.argv.index("--") + 1:]
 SIZE = 2048                                                  # of the pictures; what the game file we fill has
 SHAPES = {"MESH", "CURVE", "SURFACE", "FONT", "META"}
-FACES = 52000                                                # at most, nearest detail level. The game's own have 8 000 to 34 000
 SHARES = (1, .5, .25, .11, .045)                             # of the faces, for the five detail levels
-GUIDES = {"Rider", "Hands go here", "FRONT", "BACK"}
+GUIDES = {"Rider", "Hands go here", "Stay inside this box", "FRONT", "BACK"}
 NEAR = 2e-4                                                  # metres: closer than this to a point of the game's broom means it is that point
 started = time.time()
+
+
+def clock(what):
+    print("TIME %5.1f %s" % (time.time() - started, what), flush=True)
 
 
 def say(kind, text):
@@ -151,6 +155,72 @@ def edit(obs, *steps):
 
 
 # ================================================================ where the game's broom is in all this
+SIDES = (("to the left", 0, 0), ("to the right", 0, 1), ("back", 1, 0), ("forward", 1, 1), ("down", 2, 0), ("up", 2, 1))
+
+
+def groups(obs):
+    """new things that touch each other belong together"""
+    box = [(p.min(0) - .01, p.max(0) + .01) for p in map(points, obs)]
+    mark = list(range(len(obs)))
+    for i in range(len(obs)):
+        for j in range(i):
+            if (box[i][0] <= box[j][1]).all() and (box[j][0] <= box[i][1]).all():
+                a, b = mark[i], mark[j]
+                mark = [b if m == a else m for m in mark]
+    return [[o for o, m in zip(obs, mark) if m == k] for k in sorted(set(mark))]
+
+
+def too_big(new, tree, shrink):
+    """Says what sticks out of the room a broom has, on which side and by how much. With shrink, makes it smaller around the spot where it is fixed."""
+    lo, hi = np.array(C.BOX[0]), np.array(C.BOX[1])
+    out = []
+    for g in groups(new):
+        p = np.concatenate([points(o) for o in g])
+        some = p[:: max(1, len(p) // 4000)]
+        far = np.array([tree.find(v)[2] for v in some])
+        fix = some[far <= far.min() + .02].mean(0)
+        fix = np.clip(fix, lo, hi)
+        a, b = p.min(0), p.max(0)
+        over = [(side, float(lo[k] - a[k] if not up else b[k] - hi[k]), float(abs((hi if up else lo)[k]))) for side, k, up in SIDES]
+        over = [(s, d, m) for s, d, m in over if d > .002]
+        if not over:
+            continue
+        with np.errstate(divide="ignore", invalid="ignore"):
+            fits = np.nanmin(np.r_[np.where(b > fix + 1e-6, (hi - fix) / (b - fix), 1), np.where(a < fix - 1e-6, (lo - fix) / (a - fix), 1), 1])
+        names = sorted({re.sub(r"\.\d+$", "", o.name) for o in g})
+        fits = max(float(fits) * .995, .01)
+        out.append(dict(names=names, over=[dict(side=s, cm=round(d * 100, 1), limit=round(m * 100)) for s, d, m in over], size=[round(float(v) * 100) for v in b - a], fits=round(fits * 100), shrunk=bool(shrink)))
+        if shrink:
+            t = Matrix.Translation(Vector(fix))
+            for o in g:
+                o.matrix_world = t @ Matrix.Scale(fits, 4) @ t.inverted() @ o.matrix_world
+    bpy.context.view_layer.update()
+    return out
+
+
+def in_the_way(new):
+    """new things the rider's hands or body go through"""
+    def inside(p, a, b, ra, rb):
+        a, b = np.array(a), np.array(b)
+        t = np.clip((p - a) @ (b - a) / max((b - a) @ (b - a), 1e-9), 0, 1)
+        return np.linalg.norm(p - a - t[:, None] * (b - a), axis=1) < (ra + (rb - ra) * t) * .8
+    at = {k: C.to_blender(v) for k, v in C.POSE.items()}
+    found = {}
+    for o in new:
+        p = points(o)
+        if len(o.data.edges) < 20000:                        # a long face can go through somebody with all its corners outside
+            e = np.empty(len(o.data.edges) * 2, "i4")
+            o.data.edges.foreach_get("vertices", e)
+            e = e.reshape(-1, 2)
+            e = e[np.linalg.norm(p[e[:, 0]] - p[e[:, 1]], axis=1) > .03]
+            p = np.concatenate([p] + [p[e[:, 0]] * (1 - t) + p[e[:, 1]] * t for t in np.linspace(.04, .96, 24)])
+        name = re.sub(r"\.\d+$", "", o.name)
+        for what, hit in (("hands", inside(p, C.HANDS[0], C.HANDS[1], C.HANDS[2], C.HANDS[2])), ("body", np.any([inside(p, at[a], at[b], x, y) for a, b, x, y in C.BODY if not b.endswith("h")], axis=0))):
+            if hit.any():
+                found.setdefault(what, []).append(name)
+    return {k: sorted(set(v)) for k, v in found.items()}
+
+
 def line_up(obs, base):
     """Exports turn and resize things. Finds the turn that puts the game's broom back where it belongs; returns the share of it that was found."""
     p = np.concatenate([points(o) for o in obs])
@@ -178,15 +248,172 @@ def line_up(obs, base):
     return hit
 
 
+# ================================================================ sorting: the game's own paint, plain things, special things
+def is_game(m):
+    """painted with the game's own pictures (an export only keeps the name)"""
+    return bool(m and ((m.node_tree and m.node_tree.nodes.get("Broom shade")) or re.match(r"Broom[ _.](handle|tail)", m.name)))
+
+
+GRAINS = {"TEX_NOISE", "TEX_VORONOI", "TEX_WAVE", "TEX_MAGIC", "TEX_CHECKER", "TEX_BRICK", "TEX_GRADIENT", "TEX_GABOR", "TEX_WHITE_NOISE", "TEX_ENVIRONMENT"}
+OWNER = {"OBJECT_INFO", "ATTRIBUTE", "VERTEX_COLOR", "NEW_GEOMETRY", "TANGENT", "PARTICLE_INFO", "HAIR_INFO", "UVALONGSTROKE"}
+
+
+def needs_own_object(tree, seen=()):
+    """True if the look depends on which object it is on, so the object cannot be joined with others before it is painted"""
+    for n in tree.nodes:
+        if n.type in OWNER or (n.type in ("UVMAP", "NORMAL_MAP") and getattr(n, "uv_map", "")):
+            return True
+        if n.type == "TEX_COORD" and any(o.is_linked and o.name != "UV" for o in n.outputs):
+            return True
+        if n.type in GRAINS and "Vector" in n.inputs and not n.inputs["Vector"].is_linked:
+            return True
+        if n.type == "GROUP" and n.node_tree and n.node_tree not in seen and needs_own_object(n.node_tree, (*seen, tree)):
+            return True
+    return False
+
+
+def repaint(obs, folder, base):
+    """Some formats lose the game's pictures. Its faces get them back, found by name."""
+    made = {}
+    for o in obs:
+        for i, m in enumerate(o.data.materials):
+            if not is_game(m) or not len(o.data.uv_layers):
+                continue
+            k = re.search(r"tail|handle", m.name).group(0)
+            tex = [n.image.name for n in m.node_tree.nodes if n.type == "TEX_IMAGE" and n.image] if m.node_tree else []
+            sets = list({p["D"]: p for p in base["pictures"].values()}.values())
+            pics = next((p for p in sets if any(p["D"] in t for t in tex)), sets[0])
+            key = k + pics["D"]
+            if key not in made:
+                made[key] = C.material(folder, base, "Broom " + k, pics)
+            o.data.materials[i] = made[key]
+
+
+def whole_again(o):
+    """Files keep a point for every side of an edge. One point again, with the shading as it was; faces that are there twice go."""
+    me = o.data
+    n, m = len(me.vertices), len(me.loops)
+    N, vi = np.empty(m * 3, "f4"), np.empty(m, "i4")
+    me.corner_normals.foreach_get("vector", N)
+    me.loops.foreach_get("vertex_index", vi)
+    N = N.reshape(-1, 3)
+    V = np.zeros((n, 3))
+    for k in range(3):
+        V[:, k] = np.bincount(vi, N[:, k], minlength=n)
+    p = np.empty(n * 3, "f4")
+    me.vertices.foreach_get("co", p)
+    p = p.reshape(-1, 3)
+    size = float(np.ptp(p, axis=0).max()) or 1.0
+    group, count = C.weld(p / size * 10, unit(V))           # to a millionth of its size, whatever its scale
+    if count < n:
+        keep = me.attributes.new("keep_n", "FLOAT_VECTOR", "CORNER")
+        keep.data.foreach_set("vector", N.ravel())
+        first = np.full(count, -1)
+        first[group[::-1]] = np.arange(n)[::-1]
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bm.verts.ensure_lookup_table()
+        to = first[group]
+        bmesh.ops.weld_verts(bm, targetmap={bm.verts[int(i)]: bm.verts[int(to[i])] for i in np.where(to != np.arange(n))[0]})
+        bm.to_mesh(me)
+        bm.free()
+        a = np.empty(len(me.loops) * 3, "f4")
+        me.attributes["keep_n"].data.foreach_get("vector", a)
+        me.attributes.remove(me.attributes["keep_n"])
+        me.update()
+        me.shade_smooth()
+        me.normals_split_custom_set(unit(a.reshape(-1, 3)).tolist())
+
+
+def once(o):
+    """drops faces that lie exactly on another face (an export brings hidden copies along)"""
+    p = np.round(points(o) * 1e4).astype(np.int64)
+    seen, twice = set(), []
+    for f in o.data.polygons:
+        k = [tuple(p[v]) for v in f.vertices]
+        a = k.index(min(k))
+        k = tuple(k[a:] + k[:a])
+        twice.append(k in seen)
+        seen.add(k)
+    if any(twice):
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bm.faces.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[bm.faces[i] for i in np.where(twice)[0]], context="FACES")
+        bm.to_mesh(o.data)
+        bm.free()
+
+
+def split(obs):
+    """Faces with the game's paint and faces with other paint become separate objects."""
+    out = []
+    for o in obs:
+        me = o.data
+        game = [is_game(m) and len(me.uv_layers) > 0 for m in me.materials]
+        k = np.empty(len(me.polygons), "i4")
+        me.polygons.foreach_get("material_index", k)
+        mine = np.array(game)[np.clip(k, 0, len(game) - 1)]
+        if mine.any() and not mine.all():
+            bpy.ops.object.select_all(action="DESELECT")
+            o.select_set(True)
+            bpy.context.view_layer.objects.active = o
+            me.vertices.foreach_set("select", np.zeros(len(me.vertices), bool))
+            me.edges.foreach_set("select", np.zeros(len(me.edges), bool))
+            me.polygons.foreach_set("select", ~mine)
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_mode(type="FACE")
+            bpy.ops.mesh.separate(type="SELECTED")
+            bpy.ops.object.mode_set(mode="OBJECT")
+            rest = next(x for x in bpy.context.selected_objects if x != o)
+            out += [(o, True), (rest, False)]
+        else:
+            out.append((o, bool(mine.all())))
+    return out
+
+
+def join(obs, name):
+    for o in obs:
+        me = o.data
+        me.transform(o.matrix_world)
+        o.matrix_world = Matrix()
+        layers = me.uv_layers
+        src = next((l.name for l in layers if l.active_render), None)
+        for l in [l.name for l in layers if l.name != src]:
+            layers.remove(layers[l])
+        if src:
+            layers[0].name = "src"
+        else:
+            layers.new(name="src")
+    if len(obs) > 1:
+        bpy.ops.object.select_all(action="DESELECT")
+        for o in obs:
+            o.select_set(True)
+        bpy.context.view_layer.objects.active = obs[0]
+        bpy.ops.object.join()
+    obs[0].name = name
+    return obs[0]
+
+
 # ================================================================ fewer faces
 def count(ob):
     return sum(len(f.vertices) - 2 for f in ob.data.polygons)
+
+
+def fair(sizes, room):
+    """the most faces any one thing may have so that all together fit: small things keep all of theirs"""
+    left, todo = room, sorted(sizes)
+    for i, n in enumerate(todo):
+        if n * (len(todo) - i) > left:
+            return left // (len(todo) - i)
+        left -= n
+    return max(todo)
 
 
 def thin(ob, share):
     m = ob.modifiers.new("thin", "DECIMATE")
     m.ratio, m.use_collapse_triangulate = max(share, .0005), True
     done(ob)
+    ob.data.validate()
 
 
 def done(ob):
@@ -199,6 +426,25 @@ def done(ob):
         bpy.data.meshes.remove(old)
 
 
+def soften(ob):
+    """a thinned thing has no use for its old shading: smooth, with real edges kept"""
+    me = ob.data
+    if "custom_normal" in me.attributes:
+        me.attributes.remove(me.attributes["custom_normal"])
+    me.shade_smooth()
+    me.set_sharp_from_angle(angle=math.radians(40))
+
+
+def spots(ob):
+    """about how many points the game needs for it: one for every direction at every place, and some for the cuts in the picture sheet"""
+    me = ob.data
+    n = np.empty(len(me.loops) * 3, "f4")
+    v = np.empty(len(me.loops), "i4")
+    me.corner_normals.foreach_get("vector", n)
+    me.loops.foreach_get("vertex_index", v)
+    return int(1.3 * len(np.unique(np.c_[v, np.rint(n.reshape(-1, 3) * 40)].astype("i4"), axis=0)))
+
+
 def triangles(ob):
     m = ob.modifiers.new("three", "TRIANGULATE")
     m.keep_custom_normals = True
@@ -206,16 +452,16 @@ def triangles(ob):
 
 
 # ================================================================ the sheet all pictures share
-def spread(obs, original):
-    """Lays every face flat on one sheet: layer "game". The game's own parts keep the pieces its artists cut."""
-    new = [o for o in obs if not original[o.name]]
+def spread(obs, game):
+    """Lays every face flat on one sheet: layer "game". Faces with the game's paint keep the pieces its artists cut."""
+    new = [o for o in obs if o != game]
     for o in obs:
         layers = o.data.uv_layers
         src = next((l.name for l in layers if l.active_render), None)
         while len(layers) > 7:
             layers.remove(next(l for l in layers if l.name != src))
         a = np.zeros(len(o.data.loops) * 2, "f4")
-        if original[o.name] and src:
+        if o == game:
             layers[src].uv.foreach_get("vector", a)
         g = layers.new(name="game", do_init=False)
         g.uv.foreach_set("vector", a)
@@ -228,7 +474,9 @@ def spread(obs, original):
     for o in obs:                                            # as many dots per centimetre on the new things as on the game's
         me = o.data
         n = len(me.polygons)
-        v = np.array([p.vertices[:] for p in me.polygons])
+        v = np.empty(n * 3, "i4")
+        me.loops.foreach_get("vertex_index", v)
+        v = v.reshape(n, 3)
         p = points(o)
         area = np.linalg.norm(np.cross(p[v[:, 1]] - p[v[:, 0]], p[v[:, 2]] - p[v[:, 0]]), axis=1)
         a = np.empty(n * 6, "f4")
@@ -236,22 +484,23 @@ def spread(obs, original):
         a = a.reshape(n, 3, 2)
         e, f = a[:, 1] - a[:, 0], a[:, 2] - a[:, 0]
         flat = np.abs(e[:, 0] * f[:, 1] - e[:, 1] * f[:, 0])
-        size[o.name] = area.sum() / 2, flat.sum() / 2, a
-    was = sum(size[o.name][1] for o in obs if original[o.name])
-    real = sum(size[o.name][0] for o in obs if original[o.name])
+        size[o] = area.sum() / 2, flat.sum() / 2, a
+    was, real = (size[game][1], size[game][0]) if game else (0, 0)
     want = was / real if real > 0 and was > 0 else 1.0
-    room = sum(size[o.name][0] for o in new) * want
+    room = sum(size[o][0] for o in new) * want
     if was > 0 and room > 1.2 * was:                         # a dragon on a broom must not leave the broom three dots
         want *= 1.2 * was / room
-    for o in new:
-        area, flat, a = size[o.name]
-        o.data.uv_layers["game"].uv.foreach_set("vector", (a * math.sqrt(max(want * area / max(flat, 1e-9), 1e-9))).astype("f4").ravel())
-    islands = lambda: bpy.ops.uv.pack_islands(rotate=True, rotate_method="CARDINAL", scale=True, merge_overlap=True, margin_method="FRACTION", margin=3 / SIZE, shape_method="CONVEX")
+    for k, o in enumerate(new):                              # side by side: pieces that lie on each other would be packed as one
+        area, flat, a = size[o]
+        a = a * math.sqrt(max(want * area / max(flat, 1e-9), 1e-9))
+        a += (10 + 10 * k, 10) - a.reshape(-1, 2).min(0)
+        o.data.uv_layers["game"].uv.foreach_set("vector", a.astype("f4").ravel())
+    islands = lambda: bpy.ops.uv.pack_islands(rotate=True, rotate_method="CARDINAL", scale=True, merge_overlap=True, margin_method="FRACTION", margin=3 / SIZE, shape_method="AABB")
     edit(obs, lambda: bpy.ops.uv.select_all(action="SELECT"), islands)
 
 
 # ================================================================ painting
-def paint(obs, detailed, original, out):
+def paint(obs, out):
     from shade import Channels
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
@@ -315,7 +564,7 @@ def paint(obs, detailed, original, out):
         if not k.any():
             continue
         D, E = P["D"][k][:, :3], P["E"][k][:, :3]
-        parts.append(dict(id=i, name=m.name, game=c.own, colour=np.clip(D.mean(0), 0, 1).tolist(), glow=float(np.percentile(E.max(1), 99)), light=(E.sum(0) / max(E.sum(0).max(), 1e-6)).tolist(), share=float(k.sum() / seen.sum())))
+        parts.append(dict(id=i, name=re.sub(r"\.\d+$", "", m.name), game=is_game(m), colour=np.clip(D.mean(0), 0, 1).tolist(), glow=float(np.percentile(E.max(1), 99)), light=(E.sum(0) / max(E.sum(0).max(), 1e-6)).tolist(), share=float(k.sum() / seen.sum())))
         if P["MRA"][k][:, 2].mean() < .9:
             say("note", "\"%s\" is see-through in Blender. The game shows it solid." % m.name)
         elif "glass" in c.notes:
@@ -400,6 +649,9 @@ def write(ob, base, tree, out, level, fresh_index):
     P, N, T, S, U, vi = corners(ob)
     me = ob.data
     t = np.arange(len(P)).reshape(-1, 3)
+    face = np.cross(P[t[:, 1]] - P[t[:, 0]], P[t[:, 2]] - P[t[:, 0]])
+    wrong = (N[t].sum(1) * face).sum(1) < 0                  # shading that points into the face
+    N[t[wrong]] *= -1
     mi = np.empty(len(me.polygons), "i4"); me.polygons.foreach_get("material_index", mi)
     fresh = np.isin(mi, fresh_index)
     area = np.linalg.norm(np.cross(P[t[:, 1]] - P[t[:, 0]], P[t[:, 2]] - P[t[:, 0]]), axis=1)
@@ -413,6 +665,7 @@ def write(ob, base, tree, out, level, fresh_index):
         k = len(P)
         i = b.ravel()
         P, N, T, S, U, W = (np.concatenate([a, a[i]]) for a in (P, N, T, S, U, W))
+        P[k:] -= N[k:] * .0005                               # half a millimetre behind the front, or the two flicker
         N[k:] *= -1
         S[k:] *= -1
         t = np.concatenate([t, np.arange(k, k + len(i)).reshape(-1, 3)[:, ::-1]])
@@ -440,7 +693,7 @@ def write(ob, base, tree, out, level, fresh_index):
 
 
 # ================================================================ the whole way
-def make(file, folder, out):
+def make(file, folder, out, shrink=False):
     os.makedirs(out, exist_ok=True)
     base = C.base(folder)
     say("step", "Reading your model")
@@ -456,68 +709,86 @@ def make(file, folder, out):
     if found < .25:
         say("note", "The game's broom itself was not found in this file. What you made is used as it stands, so check that it sits under the rider.")
     used = np.unique(base["i"])
-    tree = KDTree(len(used))
-    for k, i in enumerate(used):
-        tree.insert(base["p"][i], k)
-    tree.balance()
-    original = {}
-    for o in obs:
-        p = points(o)
-        some = p[np.random.default_rng(2).choice(len(p), min(300, len(p)), replace=False)]
-        original[o.name] = float(np.mean([tree.find(v)[2] < NEAR for v in some])) > .5
-        lo, hi = p.min(0), p.max(0)
-        if (hi - lo).max() > 6:
-            stop("\"%s\" is %.0f metres long. Take it out of the file, or make it smaller: the whole broom is about 2 metres." % (o.name, (hi - lo).max()))
-        reach = np.abs(p - (0, -.2, .15)).max()
-        if reach > 3:
-            say("note", "\"%s\" is %.1f metres away from the broom. Is it meant to be there?" % (o.name, reach))
-    say("found", json.dumps(dict(broom=round(float(found), 3), objects=[dict(name=o.name, game=original[o.name], faces=count(o)) for o in obs])))
+    tree = tree_of(base["p"][used])
+    say("found", json.dumps(dict(broom=round(float(found), 3), objects=[dict(name=re.sub(r"\.\d+$", "", o.name), faces=count(o)) for o in obs])))
 
     # ---- faces: the game's own stay as they are, new things share what is left
+    clock("read")
     say("step", "Counting faces")
+    if not file.lower().endswith((".blend", ".glb", ".gltf")):
+        repaint(obs, folder, base)
     for o in obs:
-        if not original[o.name]:
-            edit([o], lambda: bpy.ops.mesh.normals_make_consistent(inside=False))
+        whole_again(o)
+    parts = split(obs)
+    for o, _ in parts:
+        once(o)
+    parts = [(o, g) for o, g in parts if len(o.data.polygons)]
+    old, new = [o for o, g in parts if g], [o for o, g in parts if not g]
+    big = too_big(new, tree, shrink)
+    if big:
+        say("big", json.dumps(big))
+        if not shrink and any(max(b["size"]) > 600 for b in big):
+            stop("Something in this file is more than 6 metres long, so the pictures would come out blurred. Shrink it, or press \"Shrink it for me\".")
+    way = in_the_way(new)
+    if way:
+        say("way", json.dumps(way))
+    for o in new:
+        edit([o], lambda: bpy.ops.mesh.normals_make_consistent(inside=False))
+    for o in old + new:
         triangles(o)
-    own, new = sum(count(o) for o in obs if original[o.name]), sum(count(o) for o in obs if not original[o.name])
-    room = max(FACES - own, 9000)
-    detailed = {}
-    if new > room:
-        for o in obs:
-            if not original[o.name]:
-                o.data.uv_layers  # keep the pictures' own layer: the modifier carries it along
-                thin(o, room / new)
-        say("note", "Your parts have %s faces. The game gets %s of them; the far detail is painted on." % (f"{new:,}", f"{sum(count(o) for o in obs if not original[o.name]):,}"))
-    if own > FACES:
-        for o in obs:
-            if original[o.name]:
-                thin(o, FACES / own)
+    own, more = sum(count(o) for o in old), sum(count(o) for o in new)
+    if own > C.FACES:
+        for o in old:
+            thin(o, C.FACES / own)
+            soften(o)
+        own = C.FACES
+    room = max(C.FACES - own, C.ROOM)
+    if more > room:
+        most = fair([count(o) for o in new], room)
+        for o in new:
+            if count(o) > most:
+                thin(o, most / count(o))
+                soften(o)
+        say("heavy", json.dumps(dict(faces=more, limit=room, over=more - room, used=sum(count(o) for o in new))))
+    for _ in range(4):                                       # the game counts points too, 65 535 at most
+        over = [spots(o) for o in new]
+        free = 62000 - sum(spots(o) for o in old)
+        if not new or sum(over) <= max(free, 9000):
+            break
+        most = fair(over, max(free, 9000))
+        for o, n in zip(new, over):
+            if n > most:
+                if n > 1.2 * count(o):                       # every face stands alone: smooth shading costs a third
+                    soften(o)
+                if spots(o) > most:
+                    thin(o, .97 * most / spots(o))
+                    soften(o)
+    game = join(old, "game") if old else None
+    single = [o for o in new if any(m.node_tree and needs_own_object(m.node_tree) for m in o.data.materials)]
+    simple = [o for o in new if o not in single]
+    obs = ([game] if game else []) + ([join(simple, "simple")] if simple else []) + single
+    clock("sorted")
 
     say("step", "Laying out the pictures")
-    spread(obs, original)
-    parts, mats = paint(obs, detailed, original, out)
+    spread(obs, game)
+    clock("laid out")
+    parts, mats = paint(obs, out)
+    clock("painted")
 
     # ---- one mesh, five sizes
     say("step", "Making the detail levels")
-    fresh_mats = {m.name for o in obs if not original[o.name] for m in o.data.materials} - {m.name for o in obs if original[o.name] for m in o.data.materials}
-    for o in obs:                                            # new things get material numbers of their own, or they could not be told from the broom
-        if not original[o.name]:
-            for i, m in enumerate(o.data.materials):
-                if m.name not in fresh_mats:
-                    c = bpy.data.materials.get("new:" + m.name) or m.copy()
-                    c.name = "new:" + m.name
-                    o.data.materials[i] = c
+    for o in obs:
         for l in [l.name for l in o.data.uv_layers if l.name != "game"]:
             o.data.uv_layers.remove(o.data.uv_layers[l])
     bpy.ops.object.select_all(action="DESELECT")
     for o in obs:
         o.select_set(True)
-    whole = next((o for o in obs if original[o.name]), obs[0])
-    fresh_names = {m.name for o in obs if not original[o.name] for m in o.data.materials}
+    whole = obs[0]
     bpy.context.view_layer.objects.active = whole
-    bpy.ops.object.join()
+    if len(obs) > 1:
+        bpy.ops.object.join()
     whole.data.uv_layers.active = whole.data.uv_layers["game"]
-    fresh_index = [i for i, m in enumerate(whole.data.materials) if m and m.name in fresh_names]
+    fresh_index = [i for i, m in enumerate(whole.data.materials) if not is_game(m)]
     levels, first = [], count(whole)
     for i, share in enumerate(SHARES):
         ob = whole
@@ -525,10 +796,8 @@ def make(file, folder, out):
             ob = bpy.data.objects.new("level", whole.data.copy())
             ob.matrix_world = whole.matrix_world
             bpy.context.scene.collection.objects.link(ob)
-            if ob.data.has_custom_normals:
-                ob.data.attributes.remove(ob.data.attributes["custom_normal"])
-            thin(ob, share * min(1, FACES / first))
-            ob.data.set_sharp_from_angle(angle=math.radians(50))
+            thin(ob, share * min(1, C.FACES / first))
+            soften(ob)
         for _ in range(4):
             arrays, info = write(ob, base, tree, out, i, fresh_index)
             if info["verts"] <= 65000:
@@ -540,6 +809,7 @@ def make(file, folder, out):
     names = [b["name"] for b in base["bones"]]
     lo, hi = np.min([l["lo"] for l in levels], 0), np.max([l["hi"] for l in levels], 0)
     json.dump(dict(item=base["item"], bones=names, lods=levels, pivots={}, parts=parts, found=float(found), size=[lo.tolist(), hi.tolist()]), open(os.path.join(out, "mesh.json"), "w"))
+    clock("detail levels")
     show(whole, out, mats)
     say("done", json.dumps(dict(points=levels[0]["verts"], faces=levels[0]["tris"], parts=parts, seconds=round(time.time() - started, 1))))
 
@@ -567,7 +837,7 @@ def show(ob, out, mats):
     pics = dict(D=picture("colour", f("D"), True), ORM=picture("shine", np.stack([f("O"), f("R"), f("M")], -1), False), N=picture("bumps", n, False), E=picture("glow", f("E") / top, True))
     index = {m.name: i for i, m in enumerate(mats)}
     for i, old in enumerate(ob.data.materials):
-        m = bpy.data.materials.new("part %d" % index.get(old.name, index.get(old.name.removeprefix("new:"), 0)))
+        m = bpy.data.materials.new("part %d" % index.get(old.name, 0))
         m.use_nodes = True
         nt = m.node_tree
         b = nt.nodes["Principled BSDF"]
@@ -599,4 +869,4 @@ if ARGS[0] == "look":
     say("mark", mark() or "-")
 else:
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "engine"))
-    make(*ARGS[1:4])
+    make(*ARGS[1:4], shrink="fit" in ARGS[4:])
