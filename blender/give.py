@@ -37,7 +37,7 @@ fine = (F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 2] != F[:, 0])
 _, once = np.unique(np.sort(F, 1), axis=0, return_index=True)
 fine &= np.isin(np.arange(len(F)), once)
 F, I, slot = F[fine], I[fine], J["face"][fine]
-me = bpy.data.meshes.new("Broom")
+me = bpy.data.meshes.new(J["item"])                    # its name is the one mark that lives through an export to .glb or .fbx
 me.vertices.add(count)
 me.vertices.foreach_set("co", P[first].astype("f4").ravel())
 me.loops.add(F.size)
