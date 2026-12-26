@@ -9,6 +9,7 @@
 | `fxkit.js` | reads, changes and plays the game's effects |
 | `trails.js` | the trails and the bursts people choose from |
 | `check.js` | follows every link in the finished files |
-| `oo.cpp` | unpacks the game's compressed blocks |
+| `kraken.js` | unpacks the game's compressed blocks |
+| `oo.cpp` | does the same with the real Oodle library, only to check `kraken.js` against it |
 
-`oo.exe` is not in this repository. It is `oo.cpp` built together with the Oodle library that comes with Unreal Engine, and that library may not be passed on. Build it once on a PC with Unreal Engine and put it here.
+The tool does not need `oo.exe`. Only `test/kraken.js` does: it is `oo.cpp` built together with the Oodle library that comes with Unreal Engine. That library may not be passed on, so the program is not in this repository.

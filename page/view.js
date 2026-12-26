@@ -426,28 +426,51 @@ export class View {
     this.composer.render(dt);
   }
 
-  // A picture for the list in the game: the broom alone, from the side, on nothing
-  async shot(width = 720, height = 405) {
-    const r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true }), cam = new THREE.PerspectiveCamera(26, width / height, .05, 50), s = new THREE.Scene();
-    r.setSize(width, height, false);
-    r.toneMapping = THREE.ACESFilmicToneMapping;
+  // A picture shows the broom alone, from the side, on nothing. Two of them are made: for the list along the bottom of the window, and for the list in the game.
+  studio(model, aspect) {
+    const s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(26, aspect, .05, 50);
     s.add(new THREE.HemisphereLight(0xdfe9ff, 0x6a5442, 2.2));
     for (const [x, y, z, i] of [[-3, 5, 2, 3.2], [4, 2, -3, 1.4]]) { const l = new THREE.DirectionalLight(0xffffff, i); l.position.set(x, y, z); s.add(l); }
-    this.settled();
-    const { model } = this, before = [show.uReveal.value, show.uScan.value];
-    show.uReveal.value = 99;
-    show.uScan.value = 0;
-    this.hot(null);
     s.add(model);
     model.updateMatrixWorld(true);
     const b = new THREE.Box3().setFromObject(model), mid = b.getCenter(new THREE.Vector3()), size = b.getSize(new THREE.Vector3());
-    const far = Math.max(size.z * .5, size.y * .9, .6) / Math.tan((13 * Math.PI) / 180) / 1.55 + size.x * .5;
+    const far = Math.max(size.z * .5 / (aspect * .87), size.y * .58, .39) / Math.tan((13 * Math.PI) / 180) + size.x * .5;
     cam.position.set(mid.x - far * .93, mid.y + far * .3, mid.z + far * .22);
     cam.lookAt(mid);
-    r.render(s, cam);
+    return [s, cam];
+  }
+  bare(draw) {                                               // without the line that runs over a broom as it appears
+    const before = [show.uReveal.value, show.uScan.value];
+    [show.uReveal.value, show.uScan.value] = [99, 0];
+    try { draw(); } finally { [show.uReveal.value, show.uScan.value] = before; }
+  }
+
+  async small(item, width = 480, height = 320) {
+    const { renderer: r } = this, model = await stock(r, item), kind = { type: THREE.HalfFloatType, samples: 4 };
+    const raw = new THREE.WebGLRenderTarget(width, height, kind), out = new THREE.WebGLRenderTarget(width, height), pass = new OutputPass(), data = new Uint8Array(width * height * 4);
+    const target = r.getRenderTarget(), colour = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha();
+    this.bare(() => { r.setRenderTarget(raw); r.setClearColor(0, 0); r.clear(); r.render(...this.studio(model, width / height)); });
+    pass.render(r, out, raw);
+    r.readRenderTargetPixels(out, 0, 0, width, height, data);
+    r.setRenderTarget(target);
+    r.setClearColor(colour, alpha);
+    for (const x of [raw, out, pass]) x.dispose();
+    model.userData.free();
+    const c = Object.assign(document.createElement("canvas"), { width, height }), pen = c.getContext("2d"), flipped = pen.createImageData(width, height);
+    for (let y = 0; y < height; y++) flipped.data.set(data.subarray((height - 1 - y) * width * 4, (height - y) * width * 4), y * width * 4);
+    pen.putImageData(flipped, 0, 0);
+    return c.toDataURL("image/webp", .9);
+  }
+
+  async shot(width = 720, height = 405) {
+    const r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true }), { model } = this;
+    r.setSize(width, height, false);
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    this.settled();
+    this.hot(null);
+    this.bare(() => r.render(...this.studio(model, width / height)));
     const url = r.domElement.toDataURL("image/webp", .9);
     this.fly.add(model);
-    [show.uReveal.value, show.uScan.value] = before;
     r.dispose();
     r.forceContextLoss();
     return url;

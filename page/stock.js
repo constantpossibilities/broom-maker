@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { dress } from "./looks.js";
 
-const at = (item, file) => fetch(`/api/base/${item}~${file}`).then((r) => { if (!r.ok) throw new Error(`no ${file}`); return r; });
+const at = (item, file) => fetch(`/api/base/${item}~${file}`).then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `There is no ${file}.`); return r; });
 const FORMATS = { PF_DXT1: THREE.RGB_S3TC_DXT1_Format, PF_DXT5: THREE.RGBA_S3TC_DXT5_Format, PF_BC5: THREE.RED_GREEN_RGTC2_Format };
 // The game's pictures into ours: metal, roughness and shade sit in other channels, bumps keep two of three numbers and point down
 const TURN = { D: "c.rgb", E: "c.rgb", MRO: "c.bgr", N: "vec3(c.r, 1. - c.g, sqrt(max(0., 1. - dot(c.rg * 2. - 1., c.rg * 2. - 1.))) * .5 + .5)" };

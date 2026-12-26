@@ -92,15 +92,20 @@ async function choose(item, options) {
   const name = nameOf(item);
   $("title").textContent = name;
   $("got").hidden = true;
-  $("facts").textContent = "";
+  const facts = $("facts"), wait = setTimeout(() => { if (chosen === item) facts.textContent = `Taking ${name} out of the game`; }, 500);
+  facts.textContent = "";
   for (const b of $("strip").children) { const on = b.dataset.item === item; b.setAttribute("aria-selected", String(on)); if (on) b.scrollIntoView({ block: "nearest", inline: "nearest" }); }
   view.name(name);
   paint(MOODS[item][0]);
-  try { await view.game(item, options); } catch (e) { console.error(e); }
+  let failed;
+  try { await view.game(item, options); } catch (e) { console.error(e); failed = e; }
+  clearTimeout(wait);
   if (chosen !== item || shown !== "home") return;
+  if (failed) return void (facts.textContent = `${name} did not load. ${failed.message}`);
+  facts.textContent = "";
   view.trail.set(wear(item));
   const faces = view.model?.userData.faces;
-  if (faces) $("facts").textContent = `Room for ${count(Math.max(0, Math.round((ALL_FACES - faces) / 100) * 100))} faces of your own things`;
+  if (faces) facts.textContent = `Room for ${count(Math.max(0, Math.round((ALL_FACES - faces) / 100) * 100))} faces of your own things`;
 }
 const turn = (by) => { const i = S.brooms.findIndex((b) => b.item === chosen); choose(S.brooms[(i + by + S.brooms.length) % S.brooms.length].item); };
 $("before").onclick = () => turn(-1);
@@ -484,9 +489,12 @@ boost.addEventListener("keydown", (e) => { if (e.key === " " || e.key === "Enter
 boost.addEventListener("keyup", () => press(false));
 
 S = await (await fetch("/api/start")).json();
+if (S.error) { panel.replaceChildren(el("div", { class: "note stop" }, el("h3", {}, "Broom Maker did not start"), el("p", {}, S.error))); throw new Error(S.error); }
 view = new View($("view"), S);
-$("strip").append(...S.brooms.map((b) => { const e = el("button", { type: "button", role: "option", onclick: () => choose(b.item) }, el("img", { src: `/api/picture/${b.item}`, alt: "" }), b.name); e.dataset.item = b.item; return e; }));
+$("strip").append(...S.brooms.map((b) => { const e = el("button", { type: "button", role: "option", onclick: () => choose(b.item) }, el("img", { ...(b.pictured && { src: `/api/picture/${b.item}` }), alt: "" }), b.name); e.dataset.item = b.item; return e; }));
 document.querySelector(".skies").append(...[["storm", "Storm"], ["night", "Night"], ["dusk", "Dusk"], ["day", "Day"]].map(([v, t]) => el("label", {}, el("input", { type: "radio", name: "sky", checked: v === "storm", onchange: () => view.sky(v) }), el("span", {}, t))));
 window.bench = { view, load, pick, choose, get work() { return work; }, get choices() { return C; } };
 const last = JSON.parse(localStorage.getItem("bench") ?? "null"), kept = last && new URLSearchParams(location.search).has("last") && (await fetch(`/api/result/${last.id}`));
 if (kept?.ok) { work = await kept.json(); C = { ...fresh(work), ...last.C }; lastFile = last.lastFile; chosen = work.item; await bench(); } else await home();
+// The first time there are no small pictures yet. They come after the big broom, one at a time, so nothing has to wait for them.
+for (const b of S.brooms) if (!b.pictured) try { const picture = await view.small(b.item); $("strip").querySelector(`[data-item="${b.item}"] img`).src = picture; await post("picture", { item: b.item, picture }); } catch (e) { console.error(e); }

@@ -18,12 +18,14 @@ const KEEP = 4;                                              // taken brooms are
 class Problem extends Error {}                               // something the person can do something about
 
 // One Blender at a time: two would fight over the memory.
-let queue = Promise.resolve();
+let queue = Promise.resolve(), working = null;
+const stop = () => working?.kill();                          // when the tool ends in the middle of something
 function blender(script, args, hear = () => {}) {
   const run = () => new Promise((done, fail) => {
     const exe = places().blender;
     if (!exe) return fail(new Problem("Blender was not found. Install Blender 4.5, or choose blender.exe under Places."));
     const p = spawn(exe, ["-b", "--factory-startup", "--python-exit-code", "3", "-P", path.join(ROOT, script), "--", ...args], { windowsHide: true });
+    working = p;
     let rest = "", tail = [], stopped = null;
     const read = (d) => {
       const lines = (rest + d).split(/\r?\n/);
@@ -38,6 +40,7 @@ function blender(script, args, hear = () => {}) {
     p.stderr.on("data", read);
     p.on("error", fail);
     p.on("close", (code) => {
+      working = null;
       read("\n");
       if (stopped) return fail(new Problem(stopped));
       if (code === 0) return done();
@@ -79,15 +82,6 @@ async function give(item) {
 }
 
 const pictureOf = (item) => path.join(BASES, item, "list.webp");
-async function picture(item) {
-  const to = pictureOf(item);
-  if (!fs.existsSync(to)) {
-    const spare = path.join(WORK, `picture-${item}.blend`);
-    await blender("blender/give.py", [base(item), spare, to]);
-    fs.rmSync(spare, { force: true });
-  }
-  return to;
-}
 
 function tidy(dir) {
   if (!fs.existsSync(dir)) return;
@@ -213,4 +207,4 @@ function made() {
     .map(({ n }) => { const file = path.join(OUT, n, "server", "broom.js"); delete require.cache[file]; const b = require(file); return { resource: n, name: b.name, command: b.id, fresh: Boolean(b.fresh), place: b.fresh ? null : b.item, placeName: CATALOG[b.item]?.name ?? null, picture: fs.existsSync(path.join(OUT, n, "ui", "picture.webp")) }; });
 }
 
-module.exports = { MOVES, LONGEST, made, given, tidy, base, give, picture, pictureOf, take, finish, settle, slug, Problem, CATALOG, WORK, MADE, OUT, GIVEN, FILES };
+module.exports = { stop, MOVES, LONGEST, made, given, tidy, base, give, pictureOf, take, finish, settle, slug, Problem, CATALOG, WORK, MADE, OUT, GIVEN, FILES };

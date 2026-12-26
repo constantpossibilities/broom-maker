@@ -1,4 +1,4 @@
-"""Makes the Blender file people add things to.   blender -b --factory-startup -P give.py -- <folder from extract.js> <file.blend> [<picture.png>]"""
+"""Makes the Blender file people add things to.   blender -b --factory-startup -P give.py -- <folder from extract.js> <file.blend>"""
 import math
 import os
 import sys
@@ -10,7 +10,7 @@ sys.dont_write_bytecode = True
 import common as C
 
 A = sys.argv[sys.argv.index("--") + 1:]
-SRC, OUT, PNG = A[0], A[1], A[2] if len(A) > 2 else None
+SRC, OUT = A
 J = C.base(SRC)
 scene = bpy.context.scene
 for o in list(bpy.data.objects):
@@ -178,37 +178,3 @@ os.makedirs(os.path.dirname(os.path.abspath(OUT)), exist_ok=True)
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(OUT), compress=True)
 print("OUT saved %s: %d points, %d faces, %s" % (os.path.basename(OUT), count, len(F), ", ".join(m.name for m in mats)))
-
-# ---------------------------------------------------------------- its picture for the list (processor only, so a game or another program keeps the graphics card)
-if PNG:
-    scene.render.engine = "CYCLES"
-    scene.cycles.device, scene.cycles.samples, scene.cycles.use_denoising = "CPU", 24, True
-    scene.render.threads_mode, scene.render.threads = "FIXED", 8
-    scene.render.resolution_x, scene.render.resolution_y, scene.render.film_transparent = 720, 405, True
-    scene.view_settings.view_transform = "AgX"
-    world = scene.world or bpy.data.worlds.new("w")
-    scene.world, world.use_nodes = world, True
-    world.node_tree.nodes["Background"].inputs[0].default_value = (.75, .80, .95, 1)
-    world.node_tree.nodes["Background"].inputs[1].default_value = .55
-    for loc, energy, size in (((-1.6, -2.4, 2.4), 150, 1.6), ((2.4, 1.0, 1.4), 90, 1.4), ((0, -2.4, -1.2), 25, 2)):
-        light = bpy.data.lights.new("l", "AREA")
-        light.energy, light.size = energy, size
-        o = bpy.data.objects.new("l", light)
-        o.location, o.rotation_euler = loc, (Vector((0, -.2, .15)) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
-        scene.collection.objects.link(o)
-    cam = bpy.data.objects.new("c", bpy.data.cameras.new("c"))
-    scene.collection.objects.link(cam)
-    scene.camera, cam.data.lens = cam, 70
-    corners = np.array([[P[:, k].min() if (i >> k) & 1 else P[:, k].max() for k in range(3)] for i in range(8)])
-    middle = Vector((P.min(0) + P.max(0)) / 2)
-    eye = Vector((-1.0, -.62, .42)).normalized()
-    cam.rotation_euler = eye.to_track_quat("Z", "Y").to_euler()
-    right, up = (cam.rotation_euler.to_matrix() @ Vector(v) for v in ((1, 0, 0), (0, 1, 0)))
-    half = 18 / 70
-    q = P - np.array(middle)
-    side, high, near = np.abs(q @ np.array(right)), np.abs(q @ np.array(up)), q @ np.array(eye)
-    cam.location = middle + eye * float(max((near + side / half).max(), (near + high / (half * 405 / 720)).max()) * 1.06)
-    scene.render.filepath, scene.render.image_settings.file_format, scene.render.image_settings.color_mode = PNG, "WEBP", "RGBA"
-    scene.render.image_settings.quality = 88
-    bpy.ops.render.render(write_still=True)
-    print("OUT picture", PNG)

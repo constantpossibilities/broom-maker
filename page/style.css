@@ -66,6 +66,7 @@ body:not([data-at="home"]) .home { display: none; }
 .strip button[aria-selected="true"]::before { transform: none; }
 .strip button:focus-visible { outline-offset: -3px; }
 .strip img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; margin-bottom: 4px; transition: transform .2s; }
+.strip img:not([src]) { visibility: hidden; }
 .strip button:hover img, .strip button[aria-selected="true"] img { transform: scale(1.16); }
 
 /* ---- the slab on the right */

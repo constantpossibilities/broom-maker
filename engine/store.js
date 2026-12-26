@@ -1,5 +1,5 @@
 // Reads files out of the game's .utoc/.ucas containers. Read only.
-const fs = require("fs"), path = require("path"), { execFileSync } = require("child_process");
+const fs = require("fs"), { unpack } = require("./kraken.js");
 const { places, PAKS } = require("../tool/places.js");
 const GAME = places().game;
 if (!GAME) throw new Error("Hogwarts Legacy was not found on this computer.");
@@ -11,16 +11,21 @@ function openToc(file) {
   if (t.flags & 4) { const h = u(p); p += 4 + h * 2 + t.blocks * 20; }
   t.dir = p; t.meta = p + t.dirSize; return t;
 }
-const TMP = require("os").tmpdir();
 const be40 = (b, o) => b[o] * 2 ** 32 + b.readUInt32BE(o + 1);
 const le40 = (b, o) => b.readUInt32LE(o) + b[o + 4] * 2 ** 32;
 const le24 = (b, o) => b.readUIntLE(o, 3);
 function chunk(t, i) { return { i, id: t.b.subarray(t.ids + i * 12, t.ids + i * 12 + 12), type: t.b[t.ids + i * 12 + 11], off: be40(t.b, t.ol + i * 10), len: be40(t.b, t.ol + i * 10 + 5) }; }
 function read(t, i) {
-  const c = chunk(t, i), first = Math.floor(c.off / t.blockSize), last = Math.floor((c.off + c.len - 1) / t.blockSize), lines = [];
-  for (let k = first; k <= last; k++) { const o = t.cb + k * 12; lines.push([t.file.replace(".utoc", ".ucas"), le40(t.b, o), le24(t.b, o + 5), le24(t.b, o + 8), t.b[o + 11]].join("|")); }
-  const l = path.join(TMP, `bm-l${process.pid}`), r = path.join(TMP, `bm-r${process.pid}`); fs.writeFileSync(l, lines.join("\n") + "\n");
-  execFileSync(path.join(__dirname, "oo.exe"), [l, r]); const all = fs.readFileSync(r); fs.unlinkSync(l); fs.unlinkSync(r); const s = c.off - first * t.blockSize; return all.subarray(s, s + c.len);
+  const c = chunk(t, i), first = Math.floor(c.off / t.blockSize), last = Math.floor((c.off + c.len - 1) / t.blockSize), all = [], f = fs.openSync(t.file.replace(".utoc", ".ucas"), "r");
+  try {
+    for (let k = first; k <= last; k++) {
+      const o = t.cb + k * 12, packed = Buffer.alloc(le24(t.b, o + 5)), size = le24(t.b, o + 8);
+      if (fs.readSync(f, packed, 0, packed.length, le40(t.b, o)) !== packed.length) throw new Error("The game's files could not be read.");
+      all.push(t.b[o + 11] ? unpack(packed, size) : packed.subarray(0, size));
+    }
+  } finally { fs.closeSync(f); }
+  const s = c.off - first * t.blockSize;
+  return Buffer.concat(all).subarray(s, s + c.len);
 }
 function files(t) {
   const b = t.b; let q = t.dir; const str = () => { const l = b.readInt32LE(q); q += 4; let s; if (l >= 0) { s = b.toString("latin1", q, q + Math.max(0, l - 1)); q += l; } else { s = b.toString("utf16le", q, q + (-l - 1) * 2); q += -l * 2; } return s; };

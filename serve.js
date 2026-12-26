@@ -1,4 +1,4 @@
-// Broom Maker's own small web server. Only this computer can reach it.   node serve.js [--quiet]
+// Broom Maker's own small web server. Only this computer can reach it.   node serve.js [--quiet | --app]   --app: started by Broom Maker.exe, ends with it
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -44,9 +44,12 @@ async function slow(res, work) {
 }
 
 const inside = (dir, name) => { const to = path.join(dir, path.basename(String(name))); if (!fs.existsSync(to)) throw new B.Problem("That file is not there any more."); return to; };
-const catalog = () => Object.entries(B.CATALOG).map(([item, b]) => ({ item, name: b.name }));
+const catalog = () => Object.entries(B.CATALOG).map(([item, b]) => ({ item, name: b.name, pictured: fs.existsSync(B.pictureOf(item)) }));
+
+const bytes = (url) => Buffer.from(String(url).split(",").pop(), "base64");
 
 const posts = {
+  async picture(req, res, q) { fs.writeFileSync(path.join(B.base(q.item), "list.webp"), bytes(q.picture)); json(res, {}); },
   async get(req, res, q) { return slow(res, async (hear) => { hear("step", "Making the Blender file"); return { name: path.basename(await B.give(q.item)) }; }); },
   async take(req, res, q) {
     return slow(res, (hear) => {
@@ -54,7 +57,7 @@ const posts = {
       return B.take(from, { item: q.item, shrink: q.shrink === true, hear });
     });
   },
-  async finish(req, res, q) { return slow(res, (hear) => B.finish(q.id, q.choices, { hear, picture: q.picture ? Buffer.from(String(q.picture).split(",").pop(), "base64") : undefined })); },
+  async finish(req, res, q) { return slow(res, (hear) => B.finish(q.id, q.choices, { hear, picture: q.picture ? bytes(q.picture) : undefined })); },
   async open(req, res, q) {
     if (q.how === "blender") {
       const exe = PLACES.places().blender;
@@ -76,7 +79,7 @@ const gets = {
   start: (res) => json(res, { brooms: catalog(), ...require("./engine/trails.js").lists(), moves: Object.fromEntries(Object.entries(B.MOVES).map(([k, m]) => [k, m.title])), longest: B.LONGEST, places: PLACES.places(), given: B.given(), made: B.made(), inside: V.inside(), files: B.FILES }),
   moves: (res) => { res.writeHead(200, { "content-type": TYPES[".js"], "cache-control": "no-cache" }); res.end(`${fs.readFileSync(path.join(__dirname, "parts", "client", "moves.js"), "utf8")}export { MOVES, turnOf };\n`); },
   given: (res) => json(res, { given: B.given(), made: B.made(), inside: V.inside() }),
-  picture: async (res, item) => file(res, await B.picture(item)),
+  picture: (res, item) => file(res, B.pictureOf(item)),
   base: (res, what) => { const [item, name = ""] = what.split("~"); return file(res, path.join(B.base(item), path.basename(name))); },
   model: (res, id) => file(res, path.join(B.MADE, id, "broom.glb")),
   result: (res, id) => file(res, path.join(B.MADE, id, "result.json"), { "content-type": "application/json" }),
@@ -122,9 +125,10 @@ server.on("error", (error) => {
   if (error.code !== "EADDRINUSE" || port > FIRST_PORT + 20) throw error;
   server.listen(++port, "127.0.0.1");
 });
+const quit = () => { B.stop(); process.exit(); };
 server.on("listening", () => {
   const at = `http://localhost:${port}`;
   console.log(`Broom Maker is open at ${at}\nClose this window to stop it.`);
-  if (!process.argv.includes("--quiet")) spawn("cmd", ["/c", "start", "", at], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  if (process.argv.includes("--app")) { process.stdin.resume(); process.stdin.on("error", quit).on("end", quit).on("close", quit); } else if (!process.argv.includes("--quiet")) spawn("cmd", ["/c", "start", "", at], { detached: true, stdio: "ignore", windowsHide: true }).unref();
 });
 server.listen(port, "127.0.0.1");

@@ -14,9 +14,13 @@ In the game, type `/` and the broom's name to get on and off. Admins type `/name
 
 ## Starting it
 
-Double-click `Broom Maker.cmd`. It needs Windows, Hogwarts Legacy, Blender 4.5 and Node.js 22 or newer.
+Download the zip, unpack all of it, and double-click `Broom Maker.exe`. It needs Windows 10 or 11, Hogwarts Legacy, [Blender](https://www.blender.org) 4.5 or newer and [Node.js](https://nodejs.org) 22 or newer. It finds the game and Blender by itself; if not, choose them under Places.
 
-The starting models are read from your own installed copy of the game. No game files are in this repository. One helper program is missing here too, because it holds a library that may not be passed on: `engine/README.md` says how to build it.
+Windows may warn about the program, because it is not signed: "More info", then "Run anyway". You can also build it yourself in a second from what is in `app` (`app/build.cmd`), or skip it: `app/in the browser.cmd` opens the same tool in your browser.
+
+F11 fills the screen. Closing the window stops the tool; a Blender you opened from it stays open.
+
+The starting models are read from your own installed copy of the game. No game files are in this repository.
 
 ## What it takes care of
 
@@ -37,6 +41,7 @@ New brooms ride on the game's House Broom, which players cannot buy, so the game
 Each says at its top what it needs and what it proves.
 
 ```
+node test/kraken.js                                the unpacker, against the real one (needs engine/oo.exe, see engine/oo.cpp)
 node test/all.js                                   all 17 brooms, from the game to a Blender file and back into the game's files
 node test/trails.js                                the trails, played without the game
 node test/pulls.js                                 the bursts a broom comes out of
