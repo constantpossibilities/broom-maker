@@ -689,7 +689,7 @@ def write(ob, base, tree, out, level, fresh_index):
     u = uv.astype(float)
     u1, u2 = u[I[:, 1]] - u[I[:, 0]], u[I[:, 2]] - u[I[:, 0]]
     dens = float(np.sqrt(np.linalg.norm(np.cross(e1, e2), axis=1).sum() / max(1e-9, np.abs(u1[:, 0] * u2[:, 1] - u2[:, 0] * u1[:, 1]).sum())))
-    return dict(p=G, n=n8, t=t8, uv=uv, w=q, i=I.astype("<u4")), dict(verts=len(G), tris=len(I), density=dens, lo=G.min(0).tolist(), hi=G.max(0).tolist())
+    return dict(p=G, n=n8, t=t8, uv=uv, w=q.astype("u1"), i=I.astype("<u4")), dict(verts=len(G), tris=len(I), density=dens, lo=G.min(0).tolist(), hi=G.max(0).tolist())
 
 
 # ================================================================ the whole way

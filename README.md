@@ -13,7 +13,7 @@ The starting models are read from your own installed copy of the game. No game f
 
 - [x] The game's brooms as Blender files
 - [x] Reading the edited file back in: `.blend`, `.glb`, `.fbx`, with size limits that say what is too big and by how much
-- [ ] Writing it as a game broom
+- [x] Writing it as a game broom, with a checker that follows every link in the finished files
 - [ ] Trail, colour and speed choices
 - [ ] The finished server folder
 - [ ] The page with the buttons

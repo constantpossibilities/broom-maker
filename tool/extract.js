@@ -29,6 +29,7 @@ function model(file) {
     const up = bones[bone.parent], q = pose[i].slice(0, 4), t = pose[i].slice(4, 7);
     bone.q = up ? times(up.q, q) : q;
     bone.at = up ? turn(up.q, t).map((v, k) => v + up.at[k]) : t;
+    bone.pose = pose[i];
   });
   const map = r.i32();
   r.p += map * 12;
